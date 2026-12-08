@@ -7,7 +7,7 @@ import {
   h, requireUser, startTimers, timerBar, toast, store, leaderboardView, teamTotalsView,
   avatar, teamDot, boardGrid, optionGrid, ordinal, plain, icon, badge, signed, promptClass, stayConnected, loadWatchdog, setLive,
   animatedLeaderboard, displayScores, countUp, signedFormat, confetti, once, cardVisual, safeTap,
-  applyPalette,
+  applyPalette, showScreen,
 } from "./common.js";
 import { TEAMS, WILDCARDS, FINAL_MIN_WAGER, AWAY_AFTER, rankPlayers, smallestTeam, targetsFor, clampWager, maxWager } from "./game.js";
 
@@ -261,7 +261,7 @@ function render(force = false) {
   const key = JSON.stringify(m);
   if (key === lastKey && !force) return;
   lastKey = key;
-  app.replaceChildren((VIEWS[m.view] || lobbyView)(m));
+  showScreen(app, (VIEWS[m.view] || lobbyView)(m), m.view || "lobby");
 }
 
 const mePlayer = (m) => m.ps.find((p) => p.id === m.meId);

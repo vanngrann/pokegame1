@@ -10,7 +10,7 @@ import {
   avatar, boardGrid, optionGrid, ordinal, plain, icon, badge, signed, promptClass,
   store, stayConnected, loadWatchdog, setLive,
   animatedLeaderboard, displayScores, countUp, signedFormat, stagger, confetti, once, cardVisual,
-  applyPalette, themeColor, PALETTES,
+  applyPalette, themeColor, PALETTES, showScreen,
 } from "./common.js";
 import { BANK } from "./questions.js";
 import { findCard, warmImage, withTimeout } from "./cards.js";
@@ -745,7 +745,7 @@ function render() {
   if (key === lastKey) return patchCounts();
   lastKey = key;
   const view = VIEWS[r.status] || lobbyView;
-  app.replaceChildren(view(r, ps));
+  showScreen(app, view(r, ps), r.status || "lobby");
   patchCounts();
 }
 

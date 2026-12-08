@@ -336,6 +336,18 @@ export function displayScores(players, room) {
   });
 }
 
+/**
+ * Puts a screen in the page. It fades in only when `screen` differs from the one already
+ * shown; redrawing the same screen (a player joining, a score changing) swaps it instantly.
+ */
+export function showScreen(app, el, screen) {
+  if (app.dataset.screen !== screen) {
+    el.classList.add("enter");
+    app.dataset.screen = screen;
+  }
+  app.replaceChildren(el);
+}
+
 // ----- Colour schemes -----
 // The host picks Poké Ball or Mega Neon in Customize game; it's stored in the room's
 // settings so every screen matches. Pages also remember the last one, so they open in it.
