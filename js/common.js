@@ -336,10 +336,26 @@ export function displayScores(players, room) {
   });
 }
 
+// ----- Colour schemes -----
+// The host picks Poké Ball or Mega Neon in Customize game; it's stored in the room's
+// settings so every screen matches. Pages also remember the last one, so they open in it.
+export const PALETTES = { pokeball: { name: "Poké Ball", top: "#e3350d" }, neon: { name: "Mega Neon", top: "#160f2e" } };
+
+export function applyPalette(name) {
+  const p = PALETTES[name] ? name : "pokeball";
+  const root = document.documentElement;
+  if (root.dataset.palette !== p) root.dataset.palette = p;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", PALETTES[p].top);
+  store.set("tt-palette", p);
+}
+
+/** A colour token's current value, e.g. themeColor("--yellow"). */
+export const themeColor = (token) => getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+
 /** A short burst of falling confetti in the brand colors. */
 export function confetti(count = 70) {
   if (reducedMotion()) return;
-  const colors = ["#ffd200", "#2f6fd6", "#e5484d", "#13a57a", "#ffffff", "#f5b700"];
+  const colors = ["--yellow", "--opt-1", "--opt-0", "--opt-3", "--navy-bright", "--yellow-deep"].map(themeColor).concat("#ffffff");
   const layer = h("div", { class: "confetti", "aria-hidden": "true" });
   for (let i = 0; i < count; i++) {
     const bit = h("i");
@@ -566,6 +582,8 @@ export function safeTap(fn, { readyMs = 400 } = {}) {
  * If the image fails to load, the picture quietly removes itself.
  */
 export function cardVisual(picture, phase, cls = "") {
+  if (picture?.src && ["zoom", "pixel", "blur"].includes(picture.mode)) return lookVisual(picture, phase, cls);
+  if (picture?.mode === "four" && Array.isArray(picture.srcs)) return fourVisual(picture, cls);
   if (!picture?.base) return null;
   const mode = picture.mode || "art";
   const full = phase === "question" ? mode === "card" : ["art", "card", "reveal"].includes(mode);
@@ -583,6 +601,72 @@ export function cardVisual(picture, phase, cls = "") {
 
 // ---------- Board + answers ----------
 /** The face-down card grid. onPick(cellId) makes unused cards clickable; omit it for a read-only board. */
+/**
+ * Draws the artwork as `blocks` by `blocks` squares. Each square is the average colour of
+ * its part of the picture (shrunk in halves so no detail is skipped), then the canvas is
+ * stretched with sharp edges. Every screen draws its own copy, so they all match.
+ */
+function pixelCanvas(src, blocks, alt) {
+  const canvas = h("canvas", { class: "pixels", width: blocks, height: blocks, role: "img", "aria-label": alt });
+  const img = new Image();
+  img.onload = () => {
+    let w = img.naturalWidth || 475, h = img.naturalHeight || 475;
+    let step = document.createElement("canvas");
+    step.width = w; step.height = h;
+    step.getContext("2d").drawImage(img, 0, 0);
+    while (w / 2 >= blocks) {
+      const next = document.createElement("canvas");
+      next.width = Math.max(blocks, Math.floor(w / 2)); next.height = Math.max(blocks, Math.floor(h / 2));
+      const ctx = next.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(step, 0, 0, next.width, next.height);
+      step = next; w = next.width; h = next.height;
+    }
+    const ctx = canvas.getContext("2d");
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(step, 0, 0, blocks, blocks);
+  };
+  img.onerror = () => canvas.closest(".card-visual")?.remove();
+  img.src = src;
+  return canvas;
+}
+
+/**
+ * Official artwork for Zoom In and Pixel Vision. While answering it shows a close-up or a
+ * pixelated copy; once the answer is out it shows the whole Pokémon clearly.
+ */
+function lookVisual(picture, phase, cls) {
+  const asking = phase === "question";
+  const img = h("img", {
+    src: picture.src, decoding: "async",
+    alt: asking ? "Mystery Pokémon" : picture.name || "Pokémon",
+    onerror: (e) => e.target.closest(".card-visual")?.remove(),
+  });
+  const frame = h("div", { class: "frame" }, img);
+  if (asking && picture.mode === "zoom") {
+    const s = Math.max(1, Number(picture.scale) || 3);
+    const half = 1 / (2 * s);
+    const x = Math.min(1 - half, Math.max(half, Number(picture.x ?? 0.5)));
+    const y = Math.min(1 - half, Math.max(half, Number(picture.y ?? 0.5)));
+    Object.assign(img.style, { width: `${s * 100}%`, height: `${s * 100}%`, left: `${(0.5 - x * s) * 100}%`, top: `${(0.5 - y * s) * 100}%` });
+  }
+  if (asking && picture.mode === "pixel") frame.replaceChildren(pixelCanvas(picture.src, Number(picture.blocks) || 8, img.alt));
+  if (asking && picture.mode === "blur") frame.style.setProperty("--blur", String(Number(picture.blur) || 4)); // games started before Pixel Vision
+  return h("div", { class: `card-visual look ${picture.mode} ${asking ? "asking" : "shown"} ${cls}`.trim() }, frame);
+}
+
+/** Odd One Out: four Pokémon in a 2 by 2 grid, each marked with its answer's shape. */
+function fourVisual(picture, cls) {
+  let failed = 0;
+  const box = h("div", { class: `card-visual four ${cls}`.trim() });
+  // If the artwork can't load, hide the empty frames; the answers still name all four.
+  const lost = (e) => { e.target.style.visibility = "hidden"; if (++failed >= 2) box.remove(); };
+  box.append(h("div", { class: "four-grid" }, picture.srcs.slice(0, 4).map((src, i) => h("div", { class: `four-tile opt-${i}` },
+    h("img", { src, alt: picture.names?.[i] || "Pokémon", decoding: "async", onerror: lost }),
+    h("span", { class: "shape" }, icon(OPTION_SHAPES[i]))))));
+  return box;
+}
+
 export function boardGrid(categories, board, onPick, opts = {}) {
   const cols = categories.length;
   const grid = h("div", {

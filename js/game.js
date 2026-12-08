@@ -8,6 +8,8 @@ export const DEFAULT_SETTINGS = {
   seconds: 20,         // time to answer each board question
   wildcardCount: 6,    // how many cards also carry a wildcard (0 up to every card)
   wildTypes: null,     // which wildcards can appear; null means all of them
+  categories: null,    // ids of the board's categories (see categories.js); null means the default set
+  palette: "pokeball", // colour scheme: "pokeball" or "neon" (set in the lobby, used on every screen)
 };
 
 export const POINT_VALUES = [100, 200, 300, 400, 500];
@@ -19,6 +21,9 @@ export const AWAY_AFTER = 2;          // missed questions in a row before a play
 export const ANSWER_GRACE_MS = 1500; // extra time the host waits for answers still on their way
 export const TIEBREAK_SECONDS = 30;
 export const STEAL_AMOUNT = 200;
+export const TRANSFORM_RANGE = 1000; // Transform copies a player at most this far ahead of you
+export const REVIVE_AMOUNT = 500;    // Max Revive gives last place this much
+export const PAYDAY_AMOUNT = 100;    // Pay Day bonus for each right answer
 export const SPIN_MS = 4000;       // wheel spin animation length
 
 export const TEAMS = [
@@ -32,15 +37,24 @@ export const TEAMS = [
 export const OPTION_SHAPES = ["shape0", "shape1", "shape2", "shape3"]; // icon names, see icons.js
 
 // ---------- Wildcards ----------
-// `needs` = the picker has to do something before it resolves.
+// Every wildcard plays first, then the card's question.
+//   needs:  the picker has to do something first ("target": choose a player, "spin": spin the wheel)
+//   during: the effect applies to the card's question (scored when it closes)
+//   ask:    what the picker is asked when choosing a player
 export const WILDCARDS = {
-  thief:     { name: "Thief",          icon: "thief", text: `Steal ${STEAL_AMOUNT} points from a player of your choice.`, needs: "target" },
-  wheel:     { name: "Spin the Wheel", icon: "wheel", text: "Spin for a random prize, or a penalty.", needs: "spin" },
-  swords:    { name: "Swords Dance",   icon: "swords", text: "Your next correct answer scores double." },
-  transform: { name: "Transform",      icon: "transform", text: "Swap scores with a random opponent!" },
-  candy:     { name: "Rare Candy",     icon: "candy", text: "Free +300 points." },
-  payday:    { name: "Pay Day",        icon: "payday", text: "Everyone gets +100." },
-  quake:     { name: "Earthquake",     icon: "quake", text: "Every opponent loses 100." },
+  thief:      { name: "Thief",          icon: "thief", text: `Steal ${STEAL_AMOUNT} points from a player of your choice.`, needs: "target", ask: "Who do you want to rob?" },
+  wheel:      { name: "Spin the Wheel", icon: "wheel", text: "Spin for a random prize, or a penalty.", needs: "spin" },
+  swords:     { name: "Swords Dance",   icon: "swords", text: "Your next correct answer scores double." },
+  transform:  { name: "Transform",      icon: "transform", text: `Copy the score of a player up to ${TRANSFORM_RANGE.toLocaleString("en-US")} points ahead of you.`, needs: "target", ask: "Who do you want to copy?" },
+  candy:      { name: "Rare Candy",     icon: "candy", text: "Free +300 points." },
+  payday:     { name: "Pay Day",        icon: "payday", text: `Everyone who gets this card’s question right earns +${PAYDAY_AMOUNT} more.`, during: true },
+  quake:      { name: "Earthquake",     icon: "quake", text: "Every opponent who misses this card’s question loses its points.", during: true },
+  disable:    { name: "Disable",        icon: "disable", text: "Choose a player who can’t answer this card’s question.", needs: "target", during: true, ask: "Who do you want to disable?" },
+  protect:    { name: "Protect",        icon: "shield", text: "Nothing can take your points until the end of your next turn." },
+  encore:     { name: "Encore",         icon: "encore", text: "You pick the next card too." },
+  quick:      { name: "Quick Attack",   icon: "quick", text: "Only the fastest right answer scores, and it scores double.", during: true },
+  revive:     { name: "Max Revive",     icon: "revive", text: `Last place gets +${REVIVE_AMOUNT}.` },
+  doubleteam: { name: "Double Team",    icon: "doubleteam", text: "Right answers score double. Wrong or missing answers lose the card’s points.", during: true },
 };
 
 export const WHEEL = [
@@ -84,35 +98,19 @@ export function makeRoomCode() {
 //   1 = 100 very easy, 2 = 200 easy, 3 = 300 medium, 4 = 400 hard, 5 = 500 very hard
 export const LEVELS = [1, 2, 3, 4, 5];
 export const pointsFor = (level) => level * 100;
-// The board is 7 columns: up to 5 hand-written categories from questions.js, plus the
-// "Card Spotter" and "Price Check" columns generated from the card database each game.
-// With more than 5 categories in the bank, the extras sit out a game in rotation.
-export const HAND_COLUMNS = 5;
-export const GENERATED_COLUMNS = 2;
+// The board has one column per chosen category (the host picks 3 to 7), five cards each.
+export const MIN_COLUMNS = 3;
+export const MAX_COLUMNS = 7;
 
-/** Cards on the board: one per level in every column. */
-export function boardSize(bank) {
-  return (Math.min(bank.categories.length, HAND_COLUMNS) + GENERATED_COLUMNS) * LEVELS.length;
+/** Cards on the board for a number of columns (or a list of categories). */
+export function boardSize(columns) {
+  const n = typeof columns === "number" ? columns : Array.isArray(columns) ? columns.length : columns?.categories?.length || 0;
+  return Math.min(Math.max(n, 0), MAX_COLUMNS) * LEVELS.length;
 }
 
-/**
- * Picks which hand-written categories play this game. When there are more than
- * HAND_COLUMNS, the ones that sat out longest ago (or never) sit out next.
- * recent: names that sat out before, most recent last. Returns { play, satOut } in bank order.
- */
-export function chooseCategories(categories, recent = []) {
-  const extra = Math.max(0, categories.length - HAND_COLUMNS);
-  if (!extra) return { play: categories, satOut: [] };
-  const age = (c) => { const i = recent.lastIndexOf(c.name); return i < 0 ? -1 : i; };
-  const order = shuffle([...categories]).sort((a, b) => age(a) - age(b));
-  const out = new Set(order.slice(0, extra));
-  return { play: categories.filter((c) => !out.has(c)), satOut: [...out].map((c) => c.name) };
-}
-
-/** Wildcard count from settings (older rooms used an on/off switch). */
-export function wildcardCountOf(settings, bank) {
+export function wildcardCountOf(settings, columns) {
   const n = settings.wildcardCount ?? (settings.wildcards === false ? 0 : DEFAULT_SETTINGS.wildcardCount);
-  return Math.max(0, Math.min(boardSize(bank), Math.floor(Number(n) || 0)));
+  return Math.max(0, Math.min(boardSize(columns), Math.floor(Number(n) || 0)));
 }
 
 export function enabledWildTypes(settings) {
@@ -240,12 +238,28 @@ export function opponentsOf(byId, players, teamMode) {
 }
 
 /**
- * Works out what a wildcard does. Pure function: returns score changes, flags and a summary.
- * ctx: { by, players: [{id,name,score,team}], teamMode, target?, wheelIndex?, random? }
+ * Players the picker may choose for a "target" wildcard.
+ * players: [{ id, name, score, team, shield, away }]
+ */
+export function targetsFor(type, byId, players, teamMode) {
+  const me = players.find((p) => p.id === byId);
+  const myScore = me?.score || 0;
+  if (type === "transform") {
+    return players.filter((p) => p.id !== byId && (p.score || 0) > myScore && (p.score || 0) - myScore <= TRANSFORM_RANGE);
+  }
+  const opp = opponentsOf(byId, players, teamMode);
+  if (type === "thief") return opp.filter((p) => !p.shield);
+  if (type === "disable") return opp.filter((p) => !p.shield && !p.away);
+  return opp;
+}
+
+/**
+ * Works out what a wildcard does when it's found. Pure function: returns score changes,
+ * flags and a summary. Wildcards marked `during` are scored later by questionEffects().
+ * ctx: { by, players: [{id,name,score,team,shield,away}], teamMode, target?, wheelIndex?, cellId?, random? }
  */
 export function resolveWild(type, ctx) {
   const { by, players, teamMode } = ctx;
-  const random = ctx.random || Math.random;
   const me = players.find((p) => p.id === by) || { id: by, name: "Someone", score: 0 };
   const opp = opponentsOf(by, players, teamMode);
   const deltas = {};
@@ -253,6 +267,8 @@ export function resolveWild(type, ctx) {
   const add = (id, v) => { if (v) deltas[id] = (deltas[id] || 0) + v; };
   const lossFrom = (p, amount) => Math.min(amount, Math.max(0, p.score || 0)); // scores never go below 0
   const consolation = (why) => { add(me.id, 100); return `${why} ${me.name} gets +100 instead.`; };
+  const exposed = opp.filter((p) => !p.shield); // Protect keeps a player safe from losses
+  const targetOk = (id) => targetsFor(type, by, players, teamMode).find((p) => p.id === id);
   let summary = "";
 
   const effect = type === "wheel" ? WHEEL[ctx.wheelIndex] : null;
@@ -260,11 +276,24 @@ export function resolveWild(type, ctx) {
 
   switch (kind) {
     case "thief": {
-      const t = opp.find((p) => p.id === ctx.target);
+      const t = targetOk(ctx.target);
       if (!t) { summary = consolation("Nobody to rob!"); break; }
       const amt = lossFrom(t, STEAL_AMOUNT);
       add(me.id, amt); add(t.id, -amt);
       summary = amt ? `${me.name} stole ${amt} points from ${t.name}!` : `${t.name} had nothing to steal!`;
+      break;
+    }
+    case "transform": {
+      const t = targetOk(ctx.target);
+      if (!t) { summary = consolation(`Nobody within ${TRANSFORM_RANGE.toLocaleString("en-US")} points to copy!`); break; }
+      add(me.id, (t.score || 0) - (me.score || 0));
+      summary = `${me.name} transformed into ${t.name} and copied their ${(t.score || 0).toLocaleString("en-US")} points!`;
+      break;
+    }
+    case "disable": {
+      const t = targetOk(ctx.target);
+      if (!t) { summary = "Nobody could be disabled, so everyone answers this one."; break; }
+      summary = `${me.name} disabled ${t.name}! They can’t answer this card’s question.`;
       break;
     }
     case "candy":
@@ -272,21 +301,34 @@ export function resolveWild(type, ctx) {
       summary = `${me.name} gets a free +300!`;
       break;
     case "payday":
-      players.forEach((p) => add(p.id, 100));
-      summary = "Pay Day! Everyone gets +100.";
+      summary = `Pay Day! Every right answer to this question earns +${PAYDAY_AMOUNT} more.`;
       break;
-    case "quake": {
-      if (!opp.length) { summary = consolation("No opponents to shake up!"); break; }
-      opp.forEach((p) => add(p.id, -lossFrom(p, 100)));
-      summary = `Earthquake! Every opponent of ${me.name} loses 100.`;
+    case "quake":
+      summary = `Earthquake! Opponents of ${me.name} who miss this question lose its points.`;
       break;
-    }
-    case "transform": {
-      if (!opp.length) { summary = consolation("Nobody to swap with!"); break; }
-      const t = opp[Math.floor(random() * opp.length)];
-      add(me.id, (t.score || 0) - (me.score || 0));
-      add(t.id, (me.score || 0) - (t.score || 0));
-      summary = `${me.name} swapped scores with ${t.name}!`;
+    case "quick":
+      summary = "Quick Attack! Only the fastest right answer scores, and it scores double.";
+      break;
+    case "doubleteam":
+      summary = "Double Team! Right answers score double, but wrong or missing answers lose the card’s points.";
+      break;
+    case "protect":
+      flags[me.id] = { shield: true, shieldCell: ctx.cellId || null };
+      summary = `${me.name} is protected! Nothing can take their points until the end of their next turn.`;
+      break;
+    case "encore":
+      summary = `Encore! ${me.name} picks the next card too.`;
+      break;
+    case "revive": {
+      const here = players.filter((p) => !p.away);
+      const low = Math.min(...here.map((p) => p.score || 0));
+      const last = here.filter((p) => (p.score || 0) === low);
+      last.forEach((p) => add(p.id, REVIVE_AMOUNT));
+      const names = last.map((p) => p.name);
+      const list = names.length > 2 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names.join(" and ");
+      summary = names.length > 1
+        ? `Max Revive! ${list} are tied for last and each get +${REVIVE_AMOUNT}.`
+        : `Max Revive! ${list} is in last place and gets +${REVIVE_AMOUNT}.`;
       break;
     }
     case "swords":
@@ -296,6 +338,7 @@ export function resolveWild(type, ctx) {
 
     // ----- wheel-only outcomes -----
     case "self": {
+      if (effect.value < 0 && me.shield) { summary = `Protect blocked the loss! ${me.name} keeps their points.`; break; }
       const v = effect.value > 0 ? effect.value : -lossFrom(me, -effect.value);
       add(me.id, v);
       summary = v >= 0 ? `${me.name} wins +${v}!` : `Ouch! ${me.name} loses ${-v}.`;
@@ -306,9 +349,9 @@ export function resolveWild(type, ctx) {
       summary = `Everyone gets +${effect.value}!`;
       break;
     case "stealLeader": {
-      const leader = [...opp].sort((a, b) => (b.score || 0) - (a.score || 0))[0];
+      const leader = [...exposed].sort((a, b) => (b.score || 0) - (a.score || 0))[0];
       if (!leader || (leader.score || 0) <= 0 || (leader.score || 0) <= (me.score || 0)) {
-        summary = consolation("You’re already out in front!");
+        summary = consolation("Nobody ahead to rob!");
         break;
       }
       const amt = lossFrom(leader, effect.value);
@@ -317,7 +360,8 @@ export function resolveWild(type, ctx) {
       break;
     }
     case "swapLast": {
-      const last = [...opp].sort((a, b) => (a.score || 0) - (b.score || 0))[0];
+      if (me.shield) { summary = `Protect blocked the swap! ${me.name} keeps their points.`; break; }
+      const last = [...exposed].sort((a, b) => (a.score || 0) - (b.score || 0))[0];
       if (!last || (last.score || 0) >= (me.score || 0)) {
         summary = consolation("You’re already in last place!");
         break;
@@ -334,4 +378,59 @@ export function resolveWild(type, ctx) {
   // Wheel outcomes that can fall back to a consolation prize say what they landed on first.
   if (effect && (effect.kind === "stealLeader" || effect.kind === "swapLast")) summary = `${effect.label}! ${summary}`;
   return { deltas, flags, summary };
+}
+
+/**
+ * Scores a `during` wildcard once its question closes. Pure function.
+ * ctx: {
+ *   by, teamMode, points,
+ *   players: [{ id, name, score, team, shield }]  everyone who could answer (not away, not disabled)
+ *   results: { [uid]: { correct, gained, ms } }     only players who answered
+ * }
+ * Returns { deltas: {uid: change on top of normal scoring}, notes: {uid: text}, summary }
+ */
+export function questionEffects(type, ctx) {
+  const { by, players, teamMode, points, results } = ctx;
+  const deltas = {};
+  const notes = {};
+  const add = (id, v) => { if (v) deltas[id] = (deltas[id] || 0) + v; };
+  const right = players.filter((p) => results[p.id]?.correct);
+  const missed = players.filter((p) => !results[p.id]?.correct);
+  const lose = (p, why) => {
+    if (p.shield) { notes[p.id] = "Protect saved your points"; return 0; }
+    const amt = Math.min(points, Math.max(0, p.score || 0));
+    if (amt) { add(p.id, -amt); notes[p.id] = `${why}: lost ${amt}`; }
+    return amt ? 1 : 0;
+  };
+  const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  let summary = "";
+
+  switch (type) {
+    case "payday":
+      right.forEach((p) => { add(p.id, PAYDAY_AMOUNT); notes[p.id] = `Pay Day: +${PAYDAY_AMOUNT}`; });
+      summary = right.length ? `Pay Day paid ${count(right.length, "player", "players")} +${PAYDAY_AMOUNT}.` : "Pay Day paid nobody this time.";
+      break;
+    case "quake": {
+      const opp = opponentsOf(by, players, teamMode).filter((p) => !results[p.id]?.correct);
+      const hit = opp.reduce((n, p) => n + lose(p, "Earthquake"), 0);
+      summary = hit ? `Earthquake! ${count(hit, "opponent", "opponents")} lost ${points}.` : "Earthquake missed: no opponent lost points.";
+      break;
+    }
+    case "quick": {
+      const fastest = [...right].sort((a, b) => (results[a.id].ms ?? Infinity) - (results[b.id].ms ?? Infinity))[0];
+      for (const p of right) {
+        if (p === fastest) { add(p.id, results[p.id].gained); notes[p.id] = "Quick Attack: fastest, so doubled"; }
+        else { add(p.id, -results[p.id].gained); notes[p.id] = "Quick Attack: right, but not fastest"; }
+      }
+      summary = fastest ? `Quick Attack! Only ${fastest.name} scored, and it was doubled.` : "Quick Attack: nobody got it right.";
+      break;
+    }
+    case "doubleteam": {
+      right.forEach((p) => { add(p.id, results[p.id].gained); notes[p.id] = "Double Team: doubled"; });
+      const hit = missed.reduce((n, p) => n + lose(p, "Double Team"), 0);
+      summary = `Double Team! ${count(right.length, "right answer", "right answers")} doubled, ${count(hit, "player", "players")} lost ${points}.`;
+      break;
+    }
+  }
+  return { deltas, notes, summary };
 }

@@ -7,8 +7,9 @@ import {
   h, requireUser, startTimers, timerBar, toast, store, leaderboardView, teamTotalsView,
   avatar, teamDot, boardGrid, optionGrid, ordinal, plain, icon, badge, signed, promptClass, stayConnected, loadWatchdog, setLive,
   animatedLeaderboard, displayScores, countUp, signedFormat, confetti, once, cardVisual, safeTap,
+  applyPalette,
 } from "./common.js";
-import { TEAMS, WILDCARDS, FINAL_MIN_WAGER, AWAY_AFTER, rankPlayers, smallestTeam, opponentsOf, clampWager, maxWager } from "./game.js";
+import { TEAMS, WILDCARDS, FINAL_MIN_WAGER, AWAY_AFTER, rankPlayers, smallestTeam, targetsFor, clampWager, maxWager } from "./game.js";
 
 const app = document.getElementById("app");
 
@@ -227,6 +228,7 @@ function activeRound(r) {
 function render(force = false) {
   if (!room || !playersLoaded) return;
   if (frozen) return;
+  applyPalette(room.settings?.palette);
   if (!players.has(me.uid)) {
     if (!playersConfirmed) return; // keep the current screen until the server confirms
     lastKey = "removed";
@@ -247,7 +249,7 @@ function render(force = false) {
     r,
     ps: displayScores([...players.values()].map((p) => ({
       id: p.id, name: p.name || "Trainer", score: p.score || 0, team: p.team || null, photo: p.photo || "", doubleNext: !!p.doubleNext,
-      away: !!p.away,
+      away: !!p.away, shield: !!p.shield,
     })), r),
     meId: me.uid,
     round,
@@ -265,6 +267,14 @@ function render(force = false) {
 const mePlayer = (m) => m.ps.find((p) => p.id === m.meId);
 const nameOf = (m, id) => m.ps.find((p) => p.id === id)?.name || "Someone";
 const teamMode = (m) => m.r.settings?.mode === "teams";
+
+/** The wildcard played on this question's card, if it changes the question. */
+function questionWild(r) {
+  const w = r.wild;
+  const c = r.current;
+  return w && c?.afterWild && w.cellId === c.cellId && w.stage === "done" && WILDCARDS[w.type]?.during ? w : null;
+}
+const disabledMe = (m) => { const w = questionWild(m.r); return w?.type === "disable" && w.target === m.meId; };
 
 // ---------- Points animations ----------
 // What the score bar last showed, so a change counts up instead of jumping.
@@ -292,7 +302,8 @@ function meBar(m) {
   if (from !== mine.score) countUp(num, from, mine.score, { delay: 2200, duration: 900 });
   return h("div", { class: "me-bar" },
     avatar(mine),
-    h("span", { class: "name" }, teamMode(m) ? teamDot(mine.team) : null, mine.name, mine.doubleNext ? badge("swords", "", "badge-icon") : null),
+    h("span", { class: "name" }, teamMode(m) ? teamDot(mine.team) : null, mine.name, mine.doubleNext ? badge("swords", "", "badge-icon") : null,
+      mine.shield ? badge("shield", "", "badge-icon") : null),
     h("span", { class: "muted" }, `${ordinal(mine.rank)} of ${ranked.length}`),
     h("span", { class: "score" }, num, " pts"));
 }
@@ -378,12 +389,18 @@ function questionView(m) {
       h("span", { class: "chip" }, isFinal ? r.final.category : c.category),
       isFinal ? h("span", { class: "chip chip-accent" }, `Wager ${wager.toLocaleString()}`) : h("span", { class: "chip chip-accent" }, `${c.points} points`),
       !isFinal && c.pickerUid === m.meId ? badge("target", "Your pick: bonus if right") : null,
-      !isFinal && mine.doubleNext ? badge("swords", "Double points") : null),
+      !isFinal && mine.doubleNext ? badge("swords", "Double points") : null,
+      !isFinal && questionWild(r) ? badge(WILDCARDS[questionWild(r).type].icon, WILDCARDS[questionWild(r).type].name) : null),
     timerBar(deadline, total),
     // Once answered, the answer tiles disappear so nobody nearby can copy the pick.
     answered ? null : cardVisual(isFinal ? r.final?.picture : c.picture, "question"),
     h("h2", { class: promptClass(isFinal ? r.final.prompt : c.prompt) }, isFinal ? r.final.prompt : c.prompt),
-    answered
+    !isFinal && disabledMe(m)
+      ? h("section", { class: "panel center locked-panel fill" },
+        h("div", { class: "lock-icon" }, icon("disable")),
+        h("h2", null, "You’ve been disabled"),
+        h("p", { class: "muted" }, `${nameOf(m, questionWild(r).by)} used Disable, so you sit this question out. You won’t lose points for it.`))
+      : answered
       ? lockedPanel(m.sent)
       : optionGrid(isFinal ? r.final.options : c.options, { onPick: (i) => submitAnswer(m.round, { choice: i }) }));
 }
@@ -404,19 +421,25 @@ function revealView(m) {
   const myRound = isFinal ? `g${r.game}f` : r.current?.round;
   const triedToAnswer = myRound && local.answers[myRound] !== undefined;
   let result;
-  if (!res || res.choice === null) {
+  const big = () => (res?.gained ? gainBig(res.gained, `${turnKey(r)}:${m.meId}`, res.gained < 0 ? "minus" : "") : null);
+  const wildNote = res?.note ? h("p", { class: "result-note" }, res.note) : null;
+  if (res?.disabled) {
+    result = h("div", { class: "result neutral" }, h("div", { class: "result-icon" }, icon("disable")),
+      h("h2", null, "You sat this one out"), h("p", { class: "result-note" }, "Disabled, so no points won or lost"));
+  } else if (!res || res.choice === null) {
     result = h("div", { class: "result neutral" }, h("div", { class: "result-icon" }, icon("clock")),
       h("h2", null, triedToAnswer ? "Your answer arrived too late" : "No answer this time"),
       triedToAnswer ? h("p", { class: "result-note" }, "Answers count only if they reach the host before time runs out.") : null,
-      isFinal && res?.gained ? gainBig(res.gained, `${turnKey(r)}:${m.meId}`) : null);
+      big(), wildNote);
   } else if (res.correct) {
     result = h("div", { class: "result good" }, h("div", { class: "result-icon" }, icon("check")), h("h2", null, "Correct"),
-      gainBig(res.gained, `${turnKey(r)}:${m.meId}`),
-      !isFinal && r.current?.pickerUid === m.meId ? h("p", { class: "result-note" }, "Includes your picker bonus") : null,
+      res.gained ? big() : gainBig(0, `${turnKey(r)}:${m.meId}`),
+      wildNote,
+      !isFinal && r.current?.pickerUid === m.meId && res.gained > 0 ? h("p", { class: "result-note" }, "Includes your picker bonus") : null,
       res.doubled ? h("p", { class: "result-note" }, "Doubled by Swords Dance") : null);
   } else {
     result = h("div", { class: "result bad" }, h("div", { class: "result-icon" }, icon("cross")), h("h2", null, "Not quite"),
-      isFinal && res.gained ? gainBig(res.gained, `${turnKey(r)}:${m.meId}`) : null);
+      big(), wildNote);
   }
   const gained = res?.gained || 0;
   return h("div", { class: "stack" },
@@ -425,7 +448,8 @@ function revealView(m) {
     gained ? pointsFlow(m, gained, `${turnKey(r)}:${m.meId}`) : null,
     h("section", { class: "panel center answer-panel" },
       cardVisual(r.reveal?.picture, "reveal", "small"),
-      h("div", null, h("p", { class: "muted small" }, "The answer was"), h("p", { class: "answer-text-big" }, r.reveal?.answer || ""))));
+      h("div", null, h("p", { class: "muted small" }, "The answer was"), h("p", { class: "answer-text-big" }, r.reveal?.answer || ""),
+        r.reveal?.why ? h("p", { class: "why-line small" }, h("strong", null, "Why: "), r.reveal.why) : null)));
 }
 
 // ----- Leaderboard -----
@@ -471,9 +495,9 @@ function wildView(m) {
   const mineToAct = w.by === m.meId && w.stage === "choose";
   const parts = [];
 
-  if (mineToAct && w.type === "thief") {
-    const opp = opponentsOf(m.meId, m.ps, teamMode(m));
-    parts.push(h("h3", null, "Who do you want to rob?"),
+  if (mineToAct && def.needs === "target") {
+    const opp = targetsFor(w.type, m.meId, m.ps, teamMode(m));
+    parts.push(h("h3", null, opp.length ? def.ask : "Nobody can be chosen right now. The host will carry on."),
       h("div", { class: "target-list" }, opp.map((p) => h("button", {
         class: "btn btn-ghost", type: "button", disabled: !!m.pending,
         ...safeTap(() => sendAction("target", { targetUid: p.id })),

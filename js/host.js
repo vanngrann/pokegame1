@@ -10,14 +10,16 @@ import {
   avatar, boardGrid, optionGrid, ordinal, plain, icon, badge, signed, promptClass,
   store, stayConnected, loadWatchdog, setLive,
   animatedLeaderboard, displayScores, countUp, signedFormat, stagger, confetti, once, cardVisual,
+  applyPalette, themeColor, PALETTES,
 } from "./common.js";
 import { BANK } from "./questions.js";
 import { findCard, warmImage, withTimeout } from "./cards.js";
-import { buildCardCategory, buildPriceCategory } from "./generated.js";
+import { catalog, selectedCategories, buildDeck, DEFAULT_CATEGORIES } from "./categories.js";
+import { artPicture } from "./artwork.js";
 import {
   DEFAULT_SETTINGS, TEAMS, WILDCARDS, WHEEL, FINAL_SECONDS, TIEBREAK_SECONDS, SPIN_MS, ANSWER_GRACE_MS, AWAY_AFTER,
-  buildBoard, pickDeck, chooseCategories, finalsOf, tiebreakersOf, optionsFor, scoreCorrect, resolveWild, rankPlayers, makeRoomCode, shuffle,
-  clampWager, smallestTeam, opponentsOf, boardSize, wildcardCountOf, enabledWildTypes,
+  buildBoard, finalsOf, MIN_COLUMNS, MAX_COLUMNS, tiebreakersOf, optionsFor, scoreCorrect, resolveWild, rankPlayers, makeRoomCode, shuffle,
+  clampWager, smallestTeam, targetsFor, questionEffects, boardSize, wildcardCountOf, enabledWildTypes,
 } from "./game.js";
 
 const app = document.getElementById("app");
@@ -34,7 +36,7 @@ let code = "";
 let roomRef = null;
 let privRef = null;
 let room = null;            // live copy of rooms/{code}
-let starting = false;       // true while the Card Spotter column is being built
+let starting = false;       // true while this game's generated columns are being built
 let secret = null;          // hidden contents + answers: rooms/{code}/private/host (host-only)
 let players = new Map();    // id -> player doc
 let answers = new Map();    // uid -> answer doc for the active round
@@ -171,7 +173,20 @@ function syncAnswers() {
 // Players the game waits for. Away players aren't waited on (they can still answer).
 function expectedAnswerers() {
   if (room?.status === "tiebreak") return (room.tiebreak?.uids || []).filter((id) => players.has(id));
-  return playerList().filter((p) => !p.away).map((p) => p.id);
+  const off = disabledUid();
+  return playerList().filter((p) => !p.away && p.id !== off).map((p) => p.id);
+}
+
+/** The wildcard played on the current question's card, if it changes the question. */
+function questionWild(r = room) {
+  const w = r?.wild;
+  const c = r?.current;
+  return w && c?.afterWild && w.cellId === c.cellId && w.stage === "done" && WILDCARDS[w.type]?.during ? w : null;
+}
+/** The player Disable shut out of the current question, if any. */
+function disabledUid(r = room) {
+  const w = questionWild(r);
+  return w?.type === "disable" && w.target ? w.target : null;
 }
 const isActive = (id) => players.has(id) && !players.get(id).away;
 
@@ -228,7 +243,7 @@ function handleAction(snapDoc) {
   const w = room.wild;
   if (a.type === "pick" && room.status === "board" && a.uid === room.pickerUid) {
     transition(() => pickCell(a.cellId));
-  } else if (a.type === "target" && room.status === "wild" && w?.type === "thief" && w.stage === "choose" && a.uid === w.by) {
+  } else if (a.type === "target" && room.status === "wild" && WILDCARDS[w?.type]?.needs === "target" && w.stage === "choose" && a.uid === w.by) {
     transition(() => finishWild({ target: a.targetUid }));
   } else if (a.type === "spin" && room.status === "wild" && w?.type === "wheel" && w.stage === "choose" && a.uid === w.by) {
     transition(spinWheel);
@@ -311,11 +326,13 @@ async function applyDeltas({ deltas = {}, flags = {} }, roomFields, { accumulate
   await batch.commit();
 }
 
-function wildContext(by) {
+function wildContext(by, cellId = null) {
   return {
-    by,
+    by, cellId,
     teamMode: teamMode(),
-    players: playerList().map((p) => ({ id: p.id, name: p.name || "Trainer", score: p.score || 0, team: p.team || null })),
+    players: playerList().map((p) => ({
+      id: p.id, name: p.name || "Trainer", score: p.score || 0, team: p.team || null, shield: !!p.shield, away: !!p.away,
+    })),
   };
 }
 
@@ -333,17 +350,13 @@ async function startGame() {
   const list = playerList();
   if (!list.length) return toast("Wait for at least one player to join.");
   const settings = { ...DEFAULT_SETTINGS, ...room.settings };
-  // One question per difficulty level from each category, plus the Card Spotter and
-  // Price Check columns built from the card database (hand-written questions if it is
-  // unreachable). With more than 5 categories, one sits out each game in rotation.
+  // One question per difficulty level from each chosen category. Generated columns are
+  // built now from online databases (hand-written questions fill in if they're unreachable).
+  closeSettings();
   starting = true; lastKey = ""; render();
-  let made;
-  try { made = await Promise.all([buildCardCategory(), buildPriceCategory()]); } finally { starting = false; lastKey = ""; render(); }
+  let deck;
+  try { deck = await buildDeck(selectedCategories(settings)); } finally { starting = false; lastKey = ""; render(); }
   if (room.status !== "lobby") return;
-  const recent = store.get("tt-sat-out", []);
-  const { play, satOut } = chooseCategories(BANK.categories, Array.isArray(recent) ? recent : []);
-  store.set("tt-sat-out", [...(Array.isArray(recent) ? recent : []), ...satOut].slice(-20));
-  const deck = [...pickDeck(play), ...made];
   const built = buildBoard(deck, settings);
   const game = (room.game || 0) + 1;
 
@@ -356,14 +369,15 @@ async function startGame() {
 
   // Warm up the card pictures in the background so questions open instantly.
   [...deck.flatMap((cat) => cat.questions), finalQ].forEach((q) => {
-    if (q?.picture?.base) warmImage(q.picture.base);
+    if (q?.picture?.src) new Image().src = q.picture.src;
+    else if (q?.picture?.base) warmImage(q.picture.base);
     else if (q?.card) findCard(q.card).then((c) => c && warmImage(c.base));
   });
 
   const batch = writeBatch(db);
   const teamCounts = list.map((p) => ({ ...p }));
   for (const p of teamCounts) {
-    const fields = { score: 0, doubleNext: false, missed: 0, away: false };
+    const fields = { score: 0, doubleNext: false, missed: 0, away: false, shield: false, shieldCell: null };
     if (settings.mode === "teams" && !TEAMS.slice(0, settings.teamCount).some((t) => t.id === p.team)) {
       p.team = smallestTeam(teamCounts.filter((q) => q !== p), settings.teamCount);
       fields.team = p.team;
@@ -399,14 +413,17 @@ async function pickCell(cellId) {
 
   // Wildcard first, then the card's question.
   const def = WILDCARDS[wildType];
-  const wild = { type: wildType, by, cellId, stage: def.needs ? "choose" : "done", summary: null, wheelIndex: null, spinAt: null };
-  if (def.needs) {
+  // A "choose a player" card with nobody to choose resolves straight away.
+  const ctx = wildContext(by, cellId);
+  const needs = def.needs === "target" && !targetsFor(wildType, by, ctx.players, ctx.teamMode).length ? null : def.needs;
+  const wild = { type: wildType, by, cellId, stage: needs ? "choose" : "done", summary: null, wheelIndex: null, spinAt: null, target: null };
+  if (needs) {
     await updateDoc(roomRef, {
       status: "wild", board, pickerUid: by, wild, current: null, reveal: null,
       gains: {}, prevRanks: rankMap(), prevScores: Object.fromEntries(playerList().map((p) => [p.id, p.score || 0])),
     });
   } else {
-    const res = resolveWild(wildType, wildContext(by));
+    const res = resolveWild(wildType, ctx);
     await applyDeltas(res, { status: "wild", board, pickerUid: by, wild: { ...wild, summary: res.summary }, current: null, reveal: null });
   }
 }
@@ -416,7 +433,8 @@ async function pickCell(cellId) {
  * Gives up after a moment so a slow card database never holds up the game.
  */
 async function pictureFor(q) {
-  if (q.picture?.base) return q.picture; // Card Spotter questions carry their own picture
+  if (q.picture) return q.picture; // generated questions carry their own picture
+  if (q.art) return withTimeout(artPicture(q.art.name || q.answer, q.art.mode === "zoom" ? "zoom" : "pixel", q.art.level || 5), 6000);
   if (!q.card) return null;
   const found = await withTimeout(findCard(q.card), 2500);
   // Artwork-only is the safe default: a full card can print the answer.
@@ -443,7 +461,7 @@ async function startQuestion(cellId, by, { board, turnGains }) {
   const qCount = (room.qCount || 0) + 1;
   const round = `g${room.game}q${qCount}`;
   const picture = await pictureFor(q);
-  secret.current = { round, correctIndex, answer: q.answer, picture };
+  secret.current = { round, correctIndex, answer: q.answer, picture, why: q.why || null };
   await saveSecret();
   await updateDoc(roomRef, {
     status: "question", ...(board ? { board } : {}), qCount, pickerUid: by, reveal: null,
@@ -469,10 +487,12 @@ async function closeQuestion() {
   const results = {};
   const deltas = {};
   const flags = {};
+  const wild = questionWild();
+  const off = disabledUid();
 
   for (const [uid, a] of answers) {
     const p = players.get(uid);
-    if (!p || a.round !== c.round || typeof a.choice !== "number") continue;
+    if (!p || uid === off || a.round !== c.round || typeof a.choice !== "number") continue;
     if (a.choice >= 0 && a.choice < counts.length) counts[a.choice]++;
     const correct = a.choice === correctIndex;
     let gained = 0;
@@ -485,17 +505,38 @@ async function closeQuestion() {
     results[uid] = { choice: a.choice, correct, gained, doubled: correct && !!p.doubleNext, ms: Math.max(0, (ms(a.at) || Date.now()) - start) };
   }
 
+  // Wildcards that change this question (Pay Day, Earthquake, Quick Attack, Double Team).
+  let effect = null;
+  if (wild && wild.type !== "disable") {
+    const could = playerList().filter((p) => (!p.away && p.id !== off) || results[p.id])
+      .map((p) => ({ id: p.id, name: p.name || "Trainer", score: p.score || 0, team: p.team || null, shield: !!p.shield }));
+    const fx = questionEffects(wild.type, { by: wild.by, teamMode: teamMode(), points: c.points, players: could, results });
+    for (const [uid, d] of Object.entries(fx.deltas)) {
+      deltas[uid] = (deltas[uid] || 0) + d;
+      results[uid] = results[uid] || { choice: null, correct: false, gained: 0 };
+      results[uid].gained += d;
+    }
+    for (const [uid, note] of Object.entries(fx.notes)) {
+      results[uid] = results[uid] || { choice: null, correct: false, gained: 0 };
+      results[uid].note = note;
+    }
+    effect = fx.summary;
+  }
+  if (off && players.has(off)) results[off] = { choice: null, correct: false, gained: 0, disabled: true };
+
   // Away detection: AWAY_AFTER missed questions in a row marks a player away;
-  // answering any question brings them back.
+  // answering any question brings them back. Being disabled doesn't count as a miss.
   for (const p of playerList()) {
-    const missed = results[p.id] ? 0 : (p.missed || 0) + 1;
+    if (p.id === off) continue;
+    const answered = typeof results[p.id]?.choice === "number";
+    const missed = answered ? 0 : (p.missed || 0) + 1;
     const away = missed >= AWAY_AFTER;
     if (missed !== (p.missed || 0) || away !== !!p.away) flags[p.id] = { ...(flags[p.id] || {}), missed, away };
   }
 
   await applyDeltas({ deltas, flags }, {
     status: "reveal",
-    reveal: { correctIndex, answer: secret.current.answer, counts, results, picture: secret.current.picture || null },
+    reveal: { correctIndex, answer: secret.current.answer, why: secret.current.why || null, counts, results, picture: secret.current.picture || null, effect },
   }, { accumulate: !!c.afterWild });
 }
 
@@ -519,7 +560,7 @@ function resumeSpin() {
 async function finishWild({ target }) {
   const w = room.wild;
   if (room.status !== "wild" || !w || w.stage === "done") return;
-  const res = resolveWild(w.type, { ...wildContext(w.by), target, wheelIndex: w.wheelIndex });
+  const res = resolveWild(w.type, { ...wildContext(w.by, w.cellId), target, wheelIndex: w.wheelIndex });
   await applyDeltas(res, { "wild.stage": "done", "wild.summary": res.summary, "wild.target": target || null });
 }
 
@@ -543,8 +584,15 @@ async function next() {
       if (room.wild?.stage !== "done") return;
       return startQuestion(room.wild.cellId, room.wild.by, { turnGains: true });
     case "leaderboard": {
+      // Protect lasts until the end of the protected player's next turn.
+      const picker = room.current?.pickerUid || room.wild?.by;
+      const cell = room.current?.cellId || room.wild?.cellId;
+      const pp = players.get(picker);
+      if (pp?.shield && pp.shieldCell !== cell) await updateDoc(playerRef(picker), { shield: false, shieldCell: null });
       if ((room.board || []).every((c) => c.used)) return startFinal();
-      const t = nextTurn();
+      // Encore: the same player picks again.
+      const encore = room.wild?.type === "encore" && room.wild.stage === "done" && isActive(room.wild.by);
+      const t = encore ? { turn: room.turn || 0, pickerUid: room.wild.by } : nextTurn();
       return updateDoc(roomRef, { status: "board", ...t, current: null, reveal: null, wild: null });
     }
     case "final-reveal":
@@ -571,7 +619,7 @@ async function startFinal() {
   if (!fq) return updateDoc(roomRef, { status: "podium" });
   const { options, correctIndex } = optionsFor(fq);
   secret.final = {
-    options, correctIndex, answer: fq.answer, category: fq.category, prompt: fq.prompt,
+    options, correctIndex, answer: fq.answer, why: fq.why || null, category: fq.category, prompt: fq.prompt,
     picture: await pictureFor(fq),
   };
   await saveSecret();
@@ -617,7 +665,7 @@ async function closeFinal() {
     if (gained) deltas[p.id] = gained;
     results[p.id] = { choice, correct, wager, gained };
   }
-  await applyDeltas({ deltas }, { status: "final-reveal", reveal: { correctIndex, answer, counts, results, picture: secret.final.picture || null } });
+  await applyDeltas({ deltas }, { status: "final-reveal", reveal: { correctIndex, answer, why: secret.final.why || null, counts, results, picture: secret.final.picture || null } });
 }
 
 // ---------- Tiebreaker ----------
@@ -665,12 +713,14 @@ async function closeTiebreak() {
 function render() {
   if (!room) return;
   if (frozen) return;
+  applyPalette(room.settings?.palette);
   const r = plain(room);
   const ps = displayScores(playerList().map((p) => ({
     id: p.id, name: p.name || "Trainer", score: p.score || 0, team: p.team || null, photo: p.photo || "", doubleNext: !!p.doubleNext,
-    away: !!p.away,
+    away: !!p.away, shield: !!p.shield,
   })), r);
   const key = JSON.stringify({ r, ps });
+  renderSettingsModal();
   if (key === lastKey) return patchCounts();
   lastKey = key;
   const view = VIEWS[r.status] || lobbyView;
@@ -764,6 +814,173 @@ function nameOf(ps, id) {
   return ps.find((p) => p.id === id)?.name || "Someone";
 }
 
+// ----- Customize game (a modal over the lobby) -----
+let settingsModal = null;
+let settingsTab = "categories";
+let settingsKey = "";
+
+function openSettings(tab) {
+  closeSettings();
+  if (tab) settingsTab = tab;
+  settingsModal = h("div", {
+    class: "modal-backdrop",
+    onclick: (e) => { if (e.target === settingsModal) closeSettings(); },
+  });
+  document.body.append(settingsModal);
+  renderSettingsModal();
+}
+
+function closeSettings() {
+  settingsModal?.remove();
+  settingsModal = null;
+  settingsKey = "";
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSettings(); });
+
+const modeLabel = (s) => (s.mode === "teams" ? `${s.teamCount} teams` : "Everyone for themselves");
+
+/** The lobby's short summary of the settings, with the button that opens the modal. */
+function settingsSummary(s) {
+  const ids = selectedCategories(s);
+  const names = catalog().filter((c) => ids.includes(c.id));
+  const wild = wildcardCountOf(s, ids.length);
+  return h("section", { class: "panel settings" },
+    h("div", { class: "modal-head" },
+      h("h3", null, "Game"),
+      h("button", { class: "btn btn-ghost btn-inline btn-sm", type: "button", onclick: () => openSettings() }, "Customize game")),
+    h("p", { class: "settings-line" },
+      `${modeLabel(s)} · ${s.seconds} seconds per question · ${wild ? `${wild} wildcard${wild === 1 ? "" : "s"}` : "No wildcards"} · ${(PALETTES[s.palette] || PALETTES.pokeball).name} colors`),
+    h("div", { class: "cat-chips", "aria-label": "Categories on the board" },
+      names.map((c) => h("button", { type: "button", class: "cat-chip", onclick: () => openSettings("categories") }, c.name))));
+}
+
+function renderSettingsModal() {
+  if (!settingsModal) return;
+  if (!room || room.status !== "lobby") return closeSettings();
+  const s = { ...DEFAULT_SETTINGS, ...room.settings };
+  const key = JSON.stringify({ s, settingsTab });
+  if (key === settingsKey) return;
+  settingsKey = key;
+
+  const ids = selectedCategories(s);
+  const total = boardSize(ids.length);
+  const wildCount = wildcardCountOf(s, ids.length);
+  const tab = (id, label) => h("button", {
+    type: "button", role: "tab", class: `tab${settingsTab === id ? " on" : ""}`, "aria-selected": settingsTab === id ? "true" : "false",
+    onclick: () => { settingsTab = id; renderSettingsModal(); },
+  }, label);
+
+  let body;
+  if (settingsTab === "categories") {
+    const toggle = (id) => {
+      const on = ids.includes(id);
+      if (on && ids.length <= MIN_COLUMNS) return toast(`Keep at least ${MIN_COLUMNS} categories.`);
+      if (!on && ids.length >= MAX_COLUMNS) return toast(`The board fits ${MAX_COLUMNS} categories. Turn one off first.`);
+      updateSetting("categories", on ? ids.filter((x) => x !== id) : [...ids, id]);
+    };
+    const tile = (c) => {
+      const on = ids.includes(c.id);
+      return h("button", {
+        type: "button", class: `cat-tile${on ? " on" : ""}`, "aria-pressed": on ? "true" : "false", onclick: () => toggle(c.id),
+      },
+        h("span", { class: "cat-check" }, on ? icon("check") : null),
+        h("span", { class: "cat-text" },
+          h("strong", null, c.name),
+          h("span", { class: "muted small" }, c.blurb)));
+    };
+    const all = catalog();
+    body = h("div", { class: "modal-body" },
+      h("p", { class: "muted small" }, `Pick ${MIN_COLUMNS} to ${MAX_COLUMNS}. Each one is a column on the board, 100 (very easy) to 500 (very hard).`),
+      h("h4", { class: "cat-group" }, "Built fresh each game"),
+      h("div", { class: "cat-grid" }, all.filter((c) => c.generated).map(tile)),
+      h("h4", { class: "cat-group" }, "Question bank"),
+      h("div", { class: "cat-grid" }, all.filter((c) => !c.generated).map(tile)),
+      h("div", { class: "modal-actions" },
+        h("button", {
+          class: "btn btn-ghost btn-inline btn-sm", type: "button",
+          onclick: () => updateSetting("categories", shuffle(all.map((c) => c.id)).slice(0, MAX_COLUMNS)),
+        }, `Surprise me (${MAX_COLUMNS} at random)`),
+        h("button", { class: "btn btn-ghost btn-inline btn-sm", type: "button", onclick: () => updateSetting("categories", DEFAULT_CATEGORIES) }, "Back to the default")));
+  } else if (settingsTab === "rules") {
+    const select = (key, values, labelFn) => h("select", {
+      class: "input", onchange: (e) => updateSetting(key, key === "mode" ? e.target.value : Number(e.target.value)),
+    }, values.map((v) => h("option", { value: String(v), selected: s[key] === v }, labelFn(v))));
+    body = h("div", { class: "modal-body settings-grid" },
+      h("label", { class: "field" }, h("span", null, "Play as"),
+        select("mode", ["solo", "teams"], (v) => (v === "solo" ? "Everyone for themselves" : "Teams"))),
+      s.mode === "teams" ? h("label", { class: "field" }, h("span", null, "Teams"), select("teamCount", [2, 3, 4], (v) => `${v} teams`)) : null,
+      h("label", { class: "field" }, h("span", null, "Time per question"), select("seconds", [15, 20, 30, 45], (v) => `${v} seconds`)),
+      paletteSwitch(s));
+  } else {
+    // Wildcard count: a stepper (minus / number / plus). The number can also be typed.
+    const setCount = (n) => {
+      const v = Math.max(0, Math.min(total, Math.round(Number(n) || 0)));
+      countInput.value = String(v);
+      if (v !== wildCount) updateSetting("wildcardCount", v);
+    };
+    const countInput = h("input", {
+      class: "stepper-value", type: "number", inputmode: "numeric", min: 0, max: total, step: 1,
+      "aria-label": "Number of wildcards",
+    });
+    countInput.value = String(wildCount);
+    countInput.addEventListener("change", () => setCount(countInput.value));
+    countInput.addEventListener("keydown", (e) => { if (e.key === "Enter") countInput.blur(); });
+    const stepper = h("div", { class: "stepper" },
+      h("button", { type: "button", class: "stepper-btn", "aria-label": "One fewer wildcard", disabled: wildCount <= 0, onclick: () => setCount(wildCount - 1) }, "\u2212"),
+      countInput,
+      h("button", { type: "button", class: "stepper-btn", "aria-label": "One more wildcard", disabled: wildCount >= total, onclick: () => setCount(wildCount + 1) }, "+"));
+    const enabled = enabledWildTypes(s);
+    const typeChips = h("div", { class: "type-chips", role: "group", "aria-label": "Wildcards that can appear" },
+      Object.entries(WILDCARDS).map(([k, def]) => {
+        const on = enabled.includes(k);
+        return h("button", {
+          type: "button", class: `type-chip${on ? " on" : ""}`, "aria-pressed": on ? "true" : "false", title: def.text,
+          onclick: () => {
+            const next = on ? enabled.filter((t) => t !== k) : [...enabled, k];
+            if (!next.length) return toast("Keep at least one wildcard type on.");
+            updateSetting("wildTypes", next);
+          },
+        }, icon(def.icon), def.name);
+      }));
+    body = h("div", { class: "modal-body" },
+      h("div", { class: "field" },
+        h("div", { class: "field-row stepper-row" }, h("span", null, "Wildcards on the board"), stepper),
+        h("span", { class: "muted small" }, wildHint(wildCount, total))),
+      wildCount > 0 ? h("div", { class: "field" }, h("span", null, "Wildcards that can appear (hover for what they do)"), typeChips) : null);
+  }
+
+  settingsModal.replaceChildren(h("div", { class: "modal panel settings settings-modal", role: "dialog", "aria-modal": "true", "aria-label": "Customize game" },
+    h("div", { class: "modal-head" },
+      h("h2", null, "Customize game"),
+      h("button", { class: "btn btn-primary btn-inline btn-sm", type: "button", onclick: closeSettings }, "Done")),
+    h("div", { class: "tabs", role: "tablist" },
+      tab("categories", `Categories (${ids.length})`),
+      tab("rules", "Players, time and colors"),
+      tab("wildcards", `Wildcards (${wildCount})`)),
+    body));
+}
+
+/**
+ * The colour scheme switch: off is Poké Ball, on is Mega Neon. It lives in Customize game,
+ * which only opens in the lobby, so the colours are set before the game starts.
+ */
+function paletteSwitch(s) {
+  const neon = s.palette === "neon";
+  const flip = () => updateSetting("palette", neon ? "pokeball" : "neon");
+  return h("div", { class: "field palette-field" },
+    h("span", null, "Colors"),
+    h("div", { class: "switch-row" },
+      h("span", { class: `switch-label${neon ? "" : " on"}`, onclick: () => neon && flip() }, "Poké Ball"),
+      h("button", {
+        type: "button", class: `switch${neon ? " on" : ""}`, role: "switch", "aria-checked": neon ? "true" : "false",
+        "aria-label": "Mega Neon colors", onclick: flip,
+      }, h("span", { class: "switch-knob" })),
+      h("span", { class: `switch-label${neon ? " on" : ""}`, onclick: () => !neon && flip() }, "Mega Neon")),
+    h("span", { class: "muted small" }, neon
+      ? "Midnight with Mega magenta and Zygarde green, on every screen."
+      : "Poké Ball red, logo yellow, black and white, on every screen."));
+}
+
 function wildHint(n, total) {
   if (n === 0) return `No wildcards. All ${total} cards are plain questions.`;
   if (n >= total) return `Every card has a wildcard, followed by its question.`;
@@ -777,60 +994,7 @@ function lobbyView(r, ps) {
   const siteUrl = new URL(".", location.href).href.replace(/^https?:\/\//, "").replace(/\/$/, "");
   const qr = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=10&data=${encodeURIComponent(joinUrl)}`;
 
-  const select = (key, values, labelFn) => h("select", {
-    class: "input", onchange: (e) => updateSetting(key, key === "mode" ? e.target.value : Number(e.target.value)),
-  }, values.map((v) => h("option", { value: String(v), selected: s[key] === v }, labelFn(v))));
-
-  // Wildcard count: a stepper (minus / number / plus). The number can also be typed.
-  const total = boardSize(BANK);
-  const wildCount = wildcardCountOf(s, BANK);
-  const setCount = (n) => {
-    const v = Math.max(0, Math.min(total, Math.round(Number(n) || 0)));
-    countInput.value = String(v);
-    if (v !== wildCount) updateSetting("wildcardCount", v);
-  };
-  const countInput = h("input", {
-    class: "stepper-value", type: "number", inputmode: "numeric", min: 0, max: total, step: 1,
-    "aria-label": "Number of wildcards",
-  });
-  countInput.value = String(wildCount);
-  countInput.addEventListener("change", () => setCount(countInput.value));
-  countInput.addEventListener("keydown", (e) => { if (e.key === "Enter") countInput.blur(); });
-  const stepper = h("div", { class: "stepper" },
-    h("button", { type: "button", class: "stepper-btn", "aria-label": "One fewer wildcard", disabled: wildCount <= 0, onclick: () => setCount(wildCount - 1) }, "\u2212"),
-    countInput,
-    h("button", { type: "button", class: "stepper-btn", "aria-label": "One more wildcard", disabled: wildCount >= total, onclick: () => setCount(wildCount + 1) }, "+"));
-  const countHint = h("span", { class: "muted small" }, wildHint(wildCount, total));
-
-  const enabled = enabledWildTypes(s);
-  const typeChips = h("div", { class: "type-chips", role: "group", "aria-label": "Wildcards that can appear" },
-    Object.entries(WILDCARDS).map(([key, def]) => {
-      const on = enabled.includes(key);
-      return h("button", {
-        type: "button", class: `type-chip${on ? " on" : ""}`, "aria-pressed": on ? "true" : "false", title: def.text,
-        onclick: () => {
-          const next = on ? enabled.filter((t) => t !== key) : [...enabled, key];
-          if (!next.length) return toast("Keep at least one wildcard type on.");
-          updateSetting("wildTypes", next);
-        },
-      }, icon(def.icon), def.name);
-    }));
-
-  const settings = h("section", { class: "panel settings" },
-    h("h3", null, "Game settings"),
-    h("div", { class: "settings-grid" },
-      h("label", { class: "field" }, h("span", null, "Play as"),
-        select("mode", ["solo", "teams"], (v) => (v === "solo" ? "Everyone for themselves" : "Teams"))),
-      s.mode === "teams"
-        ? h("label", { class: "field" }, h("span", null, "Teams"), select("teamCount", [2, 3, 4], (v) => `${v} teams`))
-        : h("label", { class: "field" }, h("span", null, "Time per question"), select("seconds", [15, 20, 30, 45], (v) => `${v} seconds`)),
-      s.mode === "teams"
-        ? h("label", { class: "field" }, h("span", null, "Time per question"), select("seconds", [15, 20, 30, 45], (v) => `${v} seconds`))
-        : null),
-    h("div", { class: "field" },
-      h("div", { class: "field-row stepper-row" }, h("span", null, "Wildcards on the board"), stepper),
-      countHint),
-    wildCount > 0 ? h("div", { class: "field" }, h("span", null, "Wildcards that can appear"), typeChips) : null);
+  const settings = settingsSummary(s);
 
   const personRow = (p) => h("li", null, avatar(p), h("span", { class: "name" }, p.name),
     h("button", {
@@ -857,7 +1021,7 @@ function lobbyView(r, ps) {
       h("p", { class: "join-url" }, siteUrl),
       h("p", { class: "room-code", "aria-label": `Room code ${code.split("").join(" ")}` }, code.split("").map((ch) => h("span", null, ch))),
       h("img", { class: "qr", src: qr, alt: "QR code to join", width: "240", height: "240", onerror: (e) => { e.target.hidden = true; } }),
-      h("p", { class: "disclaimer" }, "Fan-made and not affiliated with Nintendo, The Pokémon Company, Creatures or GAME FREAK. Card images from TCGdex.")),
+      h("p", { class: "disclaimer" }, "Fan-made and not affiliated with Nintendo, The Pokémon Company, Creatures or GAME FREAK. Card images from TCGdex. Pokémon artwork via PokeAPI.")),
     h("div", { class: "lobby-side" },
       h("section", { class: "panel" },
         h("h3", null, icon("users"), `Players (${ps.length})`),
@@ -894,6 +1058,7 @@ function questionView(r, ps) {
       h("span", { class: "countdown big-count", dataset: { deadline: String(deadline), total: String(total) } })),
     timerBar(deadline, total),
     c.note ? h("p", { class: "muted small center" }, c.note) : null,
+    !isFinal ? wildBanner(r, ps) : null,
     withPicture(cardVisual(isFinal ? r.final.picture : c.picture, "question"),
       h("h2", { class: promptClass(isFinal ? r.final.prompt : c.prompt) }, isFinal ? r.final.prompt : c.prompt),
       optionGrid(isFinal ? r.final.options : c.options)),
@@ -901,6 +1066,17 @@ function questionView(r, ps) {
       h("span", { id: "answer-count", class: "muted" }),
       playersButton(),
       btn("Reveal now", closeCurrent, "btn-ghost")));
+}
+
+/** A strip under the timer when this card's wildcard changes the question. */
+function wildBanner(r, ps) {
+  const w = questionWild(r);
+  if (!w) return null;
+  const def = WILDCARDS[w.type];
+  const text = w.type === "disable"
+    ? (w.target ? `${nameOf(ps, w.target)} can’t answer this one.` : "Nobody was disabled.")
+    : def.text;
+  return h("p", { class: "wild-banner" }, icon(def.icon), h("strong", null, def.name), h("span", null, text));
 }
 
 /** Puts a card picture beside the question and answers (or just returns them without one). */
@@ -935,15 +1111,16 @@ function revealView(r, ps) {
     const right = ps.filter((p) => results[p.id]?.correct).sort((a, b) => results[b.id].gained - results[a.id].gained);
     const fastest = [...right].sort((a, b) => (results[a.id].ms ?? 0) - (results[b.id].ms ?? 0))[0]?.id;
     const shown = right.slice(0, 6);
-    const answered = Object.keys(results).length;
+    const answered = Object.values(results).filter((x) => typeof x.choice === "number").length;
     detail = h("div", null,
       h("p", { class: "center muted" }, `${right.length} of ${answered || 0} answers were correct`),
+      rv.effect ? h("p", { class: "center wild-effect" }, rv.effect) : null,
       shown.length ? h("ul", { class: listClass(shown.length) }, shown.map((p) => h("li", null,
         avatar(p), h("span", { class: "name" }, p.name),
         p.id === fastest ? badge("bolt", "Fastest") : null,
         p.id === c.pickerUid ? badge("target", "Picker bonus") : null,
         results[p.id].doubled ? badge("swords", "Doubled") : null,
-        h("span", { class: "gain plus", "data-value": String(results[p.id].gained) }, `+${results[p.id].gained}`)))) : null,
+        h("span", { class: `gain ${results[p.id].gained > 0 ? "plus" : ""}`, "data-value": String(results[p.id].gained) }, signed(results[p.id].gained))))) : null,
       more(right.length - shown.length));
   }
 
@@ -964,7 +1141,8 @@ function revealView(r, ps) {
         h("p", { class: "muted" }, "Answer revealed"))),
     withPicture(cardVisual(rv.picture, "reveal"),
       h("h2", { class: promptClass(isFinal ? r.final.prompt : c.prompt) }, isFinal ? r.final.prompt : c.prompt),
-      optionGrid(options, { correctIndex: rv.correctIndex, counts: rv.counts, animKey: `${code}:${isFinal ? "final" : c.round}` })),
+      optionGrid(options, { correctIndex: rv.correctIndex, counts: rv.counts, animKey: `${code}:${isFinal ? "final" : c.round}` }),
+      rv.why ? h("p", { class: "why-line" }, h("strong", null, "Why: "), rv.why) : null),
     h("section", { class: "panel" }, detail),
     h("div", { class: "host-footer" }, h("span"), btn(isFinal ? "Final standings" : "Leaderboard", () => transition(next))));
 }
@@ -992,7 +1170,10 @@ function leaderboardScreen(r, ps) {
 function wheelView(w) {
   const n = WHEEL.length;
   const slice = 360 / n;
-  const colors = ["#003e7e", "#ffd200", "#2f6fd6", "#e5484d", "#13a57a", "#ffd200", "#8a4fd8", "#f08a24"];
+  // Wheel slices in the current colour scheme. Slices on the accent colour get dark text.
+  const accent = themeColor("--yellow");
+  const dark = themeColor("--navy-deep");
+  const colors = [themeColor("--navy"), accent, themeColor("--opt-1"), themeColor("--opt-0"), themeColor("--opt-3"), accent, themeColor("--navy-bright"), themeColor("--opt-2")];
   const svgNS = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(svgNS, "svg");
   svg.setAttribute("viewBox", "-102 -102 204 204");
@@ -1003,7 +1184,7 @@ function wheelView(w) {
     const path = document.createElementNS(svgNS, "path");
     path.setAttribute("d", `M0 0 L${100 * Math.cos(a0)} ${100 * Math.sin(a0)} A100 100 0 0 1 ${100 * Math.cos(a1)} ${100 * Math.sin(a1)} Z`);
     path.setAttribute("fill", colors[i % colors.length]);
-    path.setAttribute("stroke", "#002a57");
+    path.setAttribute("stroke", dark);
     path.setAttribute("stroke-width", "2");
     svg.append(path);
     const text = document.createElementNS(svgNS, "text");
@@ -1015,14 +1196,15 @@ function wheelView(w) {
     text.setAttribute("dominant-baseline", "middle");
     text.setAttribute("font-size", "12");
     text.setAttribute("font-weight", "800");
-    text.setAttribute("fill", colors[i % colors.length] === "#ffd200" ? "#003e7e" : "#ffffff");
+    const fill = colors[i % colors.length];
+    text.setAttribute("fill", fill === accent || fill === themeColor("--opt-2") ? dark : "#ffffff");
     text.textContent = s.short;
     svg.append(text);
   });
   const hub = document.createElementNS(svgNS, "circle");
   hub.setAttribute("r", "12");
-  hub.setAttribute("fill", "#002a57");
-  hub.setAttribute("stroke", "#ffd200");
+  hub.setAttribute("fill", dark);
+  hub.setAttribute("stroke", accent);
   hub.setAttribute("stroke-width", "3");
   svg.append(hub);
 
@@ -1047,10 +1229,12 @@ function wildView(r, ps) {
   const by = ps.find((p) => p.id === w.by);
   const parts = [];
 
-  if (w.stage === "choose" && w.type === "thief") {
-    const opp = opponentsOf(w.by, ps, r.settings?.mode === "teams");
+  if (w.stage === "choose" && def.needs === "target") {
+    const opp = targetsFor(w.type, w.by, ps, r.settings?.mode === "teams");
     parts.push(
-      h("p", { class: "muted" }, `Waiting for ${by?.name || "the picker"} to choose on their phone… or choose for them:`),
+      h("p", { class: "muted" }, opp.length
+        ? `Waiting for ${by?.name || "the picker"} to choose on their phone… or choose for them:`
+        : "Nobody can be chosen right now."),
       h("div", { class: "target-list" }, opp.map((p) => h("button", {
         class: "btn btn-ghost btn-inline", type: "button",
         onclick: () => transition(() => finishWild({ target: p.id })),

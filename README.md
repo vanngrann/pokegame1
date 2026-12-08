@@ -6,7 +6,12 @@ A live Pokémon party-trivia game: a Jeopardy-style board on a shared screen, Ka
 
 1. **The host** opens the site on a laptop or TV and clicks **Create a room**. The screen shows a 4-letter code and a QR code.
 2. **Players** open the site on their phones (or scan the QR code), enter the code and a name.
-3. The host picks **Everyone for themselves** or **Teams** (2 to 4 teams), the time per question, **how many of the 35 cards also carry a wildcard** (0 to 35), and **which wildcard types** can appear, then starts.
+3. The lobby shows a short summary of the game. **Customize game** opens a window with three tabs:
+   - **Categories:** pick 3 to 7. Each one is a column on the board. **Surprise me** picks 7 at random; **Back to the default** restores the starting set.
+   - **Players, time and colors:** **Everyone for themselves** or **Teams** (2 to 4 teams), the time per question, and the **colors** switch: off is **Poké Ball** (red, yellow, black and white, with Poké Ball board cards), on is **Mega Neon** (midnight, glowing magenta cards, Zygarde green). The colors apply to every screen, phones included, and are set before the game starts.
+   - **Wildcards:** how many cards also carry a wildcard, and which wildcard types can appear.
+
+   Settings save as you click, so **Done** just closes the window. Then the host presses **Start game**.
 4. **Players take turns picking** a face-down card from the board. Columns are categories and rows are difficulty, and **each card shows its value**: the higher the value, the harder the question.
 
    | Value | Difficulty |
@@ -17,7 +22,19 @@ A live Pokémon party-trivia game: a Jeopardy-style board on a shared screen, Ka
    | 400 | Hard |
    | 500 | Very hard |
 
-   Wildcards stay hidden until the card flips. The board has 7 columns: 5 categories from the question bank plus **Card Spotter** and **Price Check**, which are built fresh from the card database every game (see below). The bank has 6 categories, so one sits out each game, taking turns (the host's browser remembers who sat out last).
+   Wildcards stay hidden until the card flips. The categories:
+
+   | Category | What it is |
+   |---|---|
+   | Zoom In | A close-up of one part of a Pokémon (an ear, a tail, a wing). Higher values zoom in closer. Built each game |
+   | Pixel Vision | Name the Pokémon from big square pixels: 16 across at 100, then 11, 8, 6, 5 (and 4 in the final). Built each game |
+   | Odd One Out | Four Pokémon, one doesn't belong (type, region, Legendary, evolution, one type vs two). The reveal shows **Why**. Built each game |
+   | Card Spotter | Real cards: name the Pokémon, the series, the set or the artist. Built each game |
+   | Price Check | What a real card sells for raw, from live market prices. Built each game |
+   | Graded & Sealed | PSA grades, record sales, ETBs, UPCs, booster boxes and bundles |
+   | Paldea & Beyond | Scarlet & Violet, Legends: Z-A and Gen 10 (Winds and Waves) |
+   | Modern TCG | Scarlet & Violet and Mega Evolution era sets, rarities and rules |
+   | Who's That Pokémon?, Type Trouble, TCG Decisions, Collector Knowledge, Evolution Puzzles, Abilities & Strategy | The original question bank, now with more newer-generation questions |
 5. **Everyone answers every question** on their phone. A correct answer earns:
    - the card's points,
    - plus up to **25% extra for speed**,
@@ -32,10 +49,18 @@ A live Pokémon party-trivia game: a Jeopardy-style board on a shared screen, Ka
    | Thief | Steal 200 points from a player you choose |
    | Spin the Wheel | Random outcome: +100, +300, +500, −200, everyone +100, rob the leader, Swords Dance, or swap scores with last place |
    | Swords Dance | Your next correct answer scores double |
-   | Transform | Swap scores with a random opponent |
+   | Transform | Like Ditto: copy the score of a player up to 1,000 points ahead of you (you choose who) |
    | Rare Candy | Free +300 |
-   | Pay Day | Everyone gets +100 |
-   | Earthquake | Every opponent loses 100 |
+   | Pay Day | Everyone who gets this card's question right earns +100 more |
+   | Earthquake | Every opponent who misses this card's question loses its points |
+   | Disable | Choose a player who can't answer this card's question (they don't lose points or count as missing it) |
+   | Protect | Nothing can take your points until the end of your next turn: Thief, Earthquake, Double Team, the wheel's penalties, robs and swaps. Protected players can't be Disabled |
+   | Encore | You pick the next card too |
+   | Quick Attack | Only the fastest right answer to this card's question scores, and it scores double |
+   | Max Revive | Last place gets +500 (everyone tied for last gets it) |
+   | Double Team | Right answers to this card's question score double; wrong or missing answers lose the card's points |
+
+   "Missing" a question means not answering it; players marked away don't count. The host screen shows a reminder under the timer when a wildcard changes the question, and phones show what it did on the result screen.
 
    Scores never drop below 0. In team mode, "opponents" means players on other teams.
 8. When the board is cleared, the **final round** starts with one of 7 hard questions, picked at random each game. Everyone sees the category, secretly wagers, then answers. Right wins the wager; wrong loses it. Everyone can wager up to 500 even with a low score, and a wrong answer never takes a score below 0.
@@ -111,7 +136,11 @@ trainer-trivia/
 │   ├── common.js         shared helpers (leaderboards, board, timers)
 │   ├── icons.js          the SVG icons (wildcards, answer shapes, badges)
 │   ├── cards.js          looks up card pictures in the TCGdex card database
+│   ├── categories.js     the list of categories the host can pick, and building the board
 │   ├── generated.js      builds the Card Spotter and Price Check columns each game
+│   ├── artwork.js        builds Zoom In and Pixel Vision (and finds the ear/tail/leg to zoom on)
+│   ├── oddoneout.js      builds Odd One Out
+│   ├── pokedex.js        all 1,025 Pokémon: names, generations, types, evolution (from PokeAPI)
 │   ├── firebase.js       Firebase connection
 │   └── firebase-config.js  your Firebase keys
 ├── firestore.rules       database security rules (paste into Firebase)
@@ -137,20 +166,25 @@ Push the folder to a GitHub repo (with `index.html` at the root), then Settings 
 
 ## Customizing
 
-- **Questions:** edit `js/questions.js`. Each question needs a `level` (1 to 5, which sets its value: 1 = 100 very easy up to 5 = 500 very hard), a `prompt`, the right `answer`, and exactly three `wrong` answers. Answer order is shuffled every game. Each game picks **one question per level from every category**, so a category can hold as many questions as you like: write several per level and the board changes from game to game. If a level is missing, the nearest level fills in. Up to 5 categories play each game; any beyond that take turns sitting out, so adding a seventh or eighth category is fine.
+- **Questions:** edit `js/questions.js`. Each question needs a `level` (1 to 5, which sets its value: 1 = 100 very easy up to 5 = 500 very hard), a `prompt`, the right `answer`, and exactly three `wrong` answers. Answer order is shuffled every game. Each game picks **one question per level from every category**, so a category can hold as many questions as you like: write several per level and the board changes from game to game. If a level is missing, the nearest level fills in. A new category needs an `id` (letters and dashes; don't change it later, since saved settings use it), a `name` and a one-line `blurb` for the Customize window. It appears in the Customize window automatically.
+- **Why lines:** any question can have a `why: "..."`. It shows under the answer on the reveal (Odd One Out fills these in itself).
+- **Default categories:** `DEFAULT_CATEGORIES` in `js/categories.js`.
+- **Zoom and pixel strength:** `ZOOM` and `PIXEL` (squares across; fewer is harder) at the top of `js/artwork.js`, one number per level. The Pokémon lists that can appear are below them (`FAMOUS` for 100 and 200, `WELL_KNOWN` for 300 and up).
 - **Scoring:** change `SPEED_BONUS`, `PICKER_BONUS`, `pointsFor` (points per level), `STEAL_AMOUNT` and the timer lengths at the top of `js/game.js`.
 - **Default settings:** `DEFAULT_SETTINGS` at the top of `js/game.js` (the host can change them in the lobby).
-- **Final round and tiebreakers:** the `finals` and `tiebreakers` lists at the bottom of `js/questions.js`. Add as many as you like; one final is picked each game. Finals should be the hardest questions in the game. Tiebreaker answers must be whole numbers.
+- **Final round and tiebreakers:** the `finals` and `tiebreakers` lists at the bottom of `js/questions.js`. Add as many as you like; one final is picked each game (13 now, including a fewest-pixels and a closest-close-up final). Finals should be the hardest questions in the game. A final can show the answer's artwork with `art: { mode: "pixel", level: 6 }` or `art: { mode: "zoom", level: 6 }`. Tiebreaker answers must be whole numbers.
 - **Final-round minimum wager:** `FINAL_MIN_WAGER` in `js/game.js`.
-- **Wildcards and the wheel:** edit `WILDCARDS` and `WHEEL` in `js/game.js`. A new wildcard type also needs a `case` in `resolveWild()`.
+- **Wildcards and the wheel:** edit `WILDCARDS` and `WHEEL` in `js/game.js`. A new wildcard type also needs a `case` in `resolveWild()`, plus one in `questionEffects()` if it changes the card's question. Amounts are at the top of `js/game.js` (`STEAL_AMOUNT`, `TRANSFORM_RANGE`, `REVIVE_AMOUNT`, `PAYDAY_AMOUNT`). New wildcards are on for new rooms; the host can switch any of them off in the lobby.
 - **Teams:** names and colors are in `TEAMS` in `js/game.js`.
 
 ## Look and feel
 
-- The host screen always uses the dark navy "stage" so it reads well on a TV. Phones follow the device's light or dark setting.
+- Two color schemes, picked with the switch in **Customize game**:
+  - **Poké Ball** (the default): Poké Ball red, logo yellow, black and white. Board cards look like Poké Balls.
+  - **Mega Neon**: a midnight stage, glowing magenta board cards and Zygarde-green highlights, after the Mega Evolution era and Legends: Z-A's Lumiose at night.
+- The host screen always uses the scheme's dark "stage" so it reads well on a TV. Phones follow the device's light or dark setting, in the same scheme. Every page remembers the last scheme, so it opens in it.
+- All colors are tokens at the top of `css/styles.css`: Poké Ball in `:root`, Mega Neon in `html[data-palette="neon"]`. The token names (`--navy`, `--yellow`) are from the original look: `--navy` is the main brand color and `--yellow` the accent.
 - Fonts are Bricolage Grotesque (headings, numbers, room codes) and Figtree (everything else), loaded from Google Fonts.
-- Brand colors, answer-tile colors and corner sizes are tokens at the top of `css/styles.css`.
-- **Animations:** points count up on phones and fly into each player's total, and leaderboards open in the old order before rows glide to their new places (players who climbed get a glow). Answer counts tick up on the reveal, the countdown pulses for the last five seconds, the podium rises 3rd, 2nd, then 1st, and confetti falls for the winner. Each animation plays once per turn, so a screen redraw never replays it. Everything is skipped on devices set to reduce motion. The timings live in `animatedLeaderboard()` and `countUp()` in `js/common.js` and the "Motion" section of `css/styles.css`.
 
 ## Card pictures
 
@@ -206,6 +240,19 @@ The four answers are listed lowest to highest, and the difficulty comes from how
 - Prices change daily, so the same card can have a different answer next week. If the database has no price for a card, another card is tried, and if none turns up, a hand-written question about card prices fills in.
 
 - **If artwork crops look off** (some full-art or older cards frame their art differently), adjust the `--art-*` values in the "Card pictures" section of `css/styles.css`.
+
+### Zoom In, Pixel Vision and Odd One Out
+
+These use the official Pokémon artwork, loaded from PokeAPI's copy on GitHub (`raw.githubusercontent.com`). The names, types and evolutions come from `js/pokedex.js`, so they don't depend on any website during the game.
+
+- **Zoom In:** when the game starts, the host's browser reads each picture's outline and picks a spot far from the middle (where ears, tails, wings and feet are) with enough of the Pokémon in frame.
+- **Pixel Vision:** every screen draws the squares itself from the same artwork, so they match. At 300 and up, the wrong answers share a type with the right one, so color alone won't give it away.
+- **Odd One Out:** each level uses one rule, checked against the Pokédex data: 100 type, 200 region, 300 Legendary or not, 400 can still evolve or not, 500 one type or two. Legendaries only appear in the Legendary rule, so being Legendary is never a second answer. With four Pokémon there can still be another difference someone spots (one isn't a starter, say); the **Why** line shows the intended one.
+- If the artwork can't be reached, hand-written questions fill in and the game still starts.
+
+### Graded and sealed prices
+
+There's no free live source for PSA or sealed prices, so **Graded & Sealed** questions are written by hand from news and official product listings (as of December 2026): MSRPs, pack counts, and record sales like Logan Paul's Pikachu Illustrator ($16.49 million, February 2026). Prices that might change say when they're from. **Price Check** stays live (raw TCGplayer prices).
 
 ## Leaving and coming back
 

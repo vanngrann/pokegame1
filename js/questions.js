@@ -20,16 +20,25 @@
 // several questions per level and the board changes from game to game. If a level has
 // no question, the closest level fills in.
 //
-// Board: 5 of these categories each game (with 6 or more, they take turns sitting out),
-// plus the generated "Card Spotter" and "Price Check" columns, 100 at the top to 500 at
-// the bottom. Some cards also hide a wildcard (the host picks how many).
+// Board: the host picks 3 to 7 categories in the lobby's Customize screen, from these plus
+// the ones built each game (Card Spotter, Price Check, Zoom In, Pixel Vision, Odd One Out). 100 is at
+// the top of each column, 500 at the bottom. Some cards also hide a wildcard.
+//
+// Each category needs an `id` (letters and dashes, never change it once used: saved
+// settings refer to it), a `name`, and a short `blurb` for the Customize screen.
+//
+// Final-round questions can show official artwork instead of a card:
+//   art: { mode: "pixel", level: 6 }  the answer's artwork as big square pixels (level 1 to 6)
+//   art: { mode: "zoom", level: 6 }   a close-up of part of the answer's artwork
 
 export const BANK = {
   title: "Pokémon Trivia Board",
 
   categories: [
     {
+      id: "whos-that",
       name: "Who’s That Pokémon?",
+      blurb: "Name the Pokémon from a clue and its card art.",
       questions: [
         {
           prompt: "This Ground/Dragon Pokémon evolves from Gabite and is Cynthia’s signature partner.",
@@ -73,11 +82,26 @@ export const BANK = {
           card: { name: "Froslass", mode: "art" },
           wrong: ["Glalie", "Glaceon", "Jynx"],
         },
+        // Newer generations
+        {
+          level: 1, prompt: "This Grass-type cat is one of the three starters in Pokémon Scarlet and Violet.", answer: "Sprigatito",
+          card: { name: "Sprigatito", mode: "art" }, wrong: ["Litten", "Meowth", "Rowlet"],
+        },
+        {
+          level: 3, prompt: "This Steel/Ghost Pokémon’s body is made of 1,000 coins.", answer: "Gholdengo",
+          card: { name: "Gholdengo", mode: "art" }, wrong: ["Gimmighoul", "Perrserker", "Aegislash"],
+        },
+        {
+          level: 4, prompt: "This Gen 9 Water-type looks a lot like Diglett.", answer: "Wiglett",
+          card: { name: "Wiglett", mode: "art" }, wrong: ["Wugtrio", "Wooper", "Finizen"],
+        },
       ],
     },
 
     {
+      id: "type-trouble",
       name: "Type Trouble",
+      blurb: "Weaknesses, resistances and immunities.",
       note: "Uses the video-game type chart. Ignore abilities.",
       questions: [
         {
@@ -121,11 +145,17 @@ export const BANK = {
           card: { name: "Dialga", mode: "art-only" },
           wrong: ["Fighting, Ground and Dragon", "Fire and Ground", "Fighting, Ground and Fairy"],
         },
+        // Newer generations
+        { level: 2, prompt: "Skeledirge, the final Fire starter of Paldea, is Fire and what other type?", answer: "Ghost", card: { name: "Skeledirge", mode: "art-only" }, wrong: ["Dragon", "Dark", "Ground"] },
+        { level: 3, prompt: "Tinkaton swings a giant hammer. It is Fairy and what other type?", answer: "Steel", card: { name: "Tinkaton", mode: "art-only" }, wrong: ["Rock", "Fighting", "Normal"] },
+        { level: 5, prompt: "Name every type Gholdengo (Steel/Ghost) is immune to.", answer: "Normal, Fighting and Poison", card: { name: "Gholdengo", mode: "art-only" }, wrong: ["Normal and Fighting", "Normal, Fighting and Psychic", "Poison and Ghost"] },
       ],
     },
 
     {
+      id: "tcg-decisions",
       name: "TCG Decisions",
+      blurb: "Quick rules calls from real games.",
       note: "Current standard rules, no card effects that change them.",
       questions: [
         // 100
@@ -159,7 +189,9 @@ export const BANK = {
     },
 
     {
+      id: "collector",
       name: "Collector Knowledge",
+      blurb: "Grading, holos, sets and collector numbers.",
       questions: [
         {
           prompt: "A graded card’s “centering” evaluates this feature of its printing.",
@@ -202,7 +234,9 @@ export const BANK = {
     },
 
     {
+      id: "evolution",
       name: "Evolution Puzzles",
+      blurb: "How Pokémon evolve, from stones to strange conditions.",
       questions: [
         {
           prompt: "This baby Pokémon evolves into Pikachu.",
@@ -244,11 +278,17 @@ export const BANK = {
           answer: "Huntail, Gorebyss, Milotic",
           wrong: ["Huntail, Gorebyss, Luvdisc", "Huntail, Milotic, Relicanth", "Gorebyss, Milotic, Wailord"],
         },
+        // Newer generations
+        { level: 3, prompt: "Bisharp evolves into this after defeating three Bisharp that hold a Leader’s Crest.", answer: "Kingambit", card: { name: "Kingambit", mode: "reveal" }, wrong: ["Gholdengo", "Pawniard", "Annihilape"] },
+        { level: 4, prompt: "Most Maushold are a family of how many mice?", answer: "Three", card: { name: "Maushold", mode: "reveal" }, wrong: ["Two", "Four", "Five"] },
+        { level: 5, prompt: "Girafarig evolves into Farigiraf after learning which move?", answer: "Twin Beam", card: { name: "Farigiraf", mode: "reveal" }, wrong: ["Double Hit", "Psybeam", "Zen Headbutt"] },
       ],
     },
 
     {
+      id: "abilities",
       name: "Abilities & Strategy",
+      blurb: "Abilities and what they do in battle.",
       questions: [
         {
           prompt: "When a Pokémon with Intimidate enters battle, it lowers this stat of its opponents.",
@@ -286,6 +326,92 @@ export const BANK = {
           answer: "Swift Swim",
           wrong: ["Chlorophyll", "Rain Dish", "Sand Rush"],
         },
+      ],
+    },
+
+    {
+      id: "graded-sealed",
+      name: "Graded & Sealed",
+      blurb: "PSA grades, record sales and sealed product: ETBs, UPCs, booster boxes.",
+      note: "US prices. Auction prices include the buyer’s fee.",
+      questions: [
+        // 100
+        { level: 1, prompt: "How many booster packs are in a standard booster box?", answer: "36", wrong: ["24", "30", "48"] },
+        { level: 1, prompt: "In sealed Pokémon product, what does ETB stand for?", answer: "Elite Trainer Box", wrong: ["Expansion Trading Box", "Extra Trainer Bundle", "Elite Tournament Box"] },
+        { level: 1, prompt: "PSA, BGS and CGC are all companies that...", answer: "Grade cards", wrong: ["Print cards", "Run tournaments", "Make card sleeves"] },
+        // 200
+        { level: 2, prompt: "A regular Elite Trainer Box comes with how many booster packs?", answer: "Nine", wrong: ["Six", "Eight", "Ten"] },
+        { level: 2, prompt: "A booster bundle holds how many booster packs?", answer: "Six", wrong: ["Three", "Four", "Ten"] },
+        { level: 2, prompt: "In grading, a “slab” is...", answer: "The sealed case a graded card comes in", wrong: ["A bent or creased card", "A stack of bulk commons", "A sealed booster box"] },
+        // 300
+        { level: 3, prompt: "A Pokémon Center Elite Trainer Box has how many booster packs?", answer: "11", wrong: ["9", "10", "12"] },
+        { level: 3, prompt: "The US price of a single booster pack went up from $3.99 to...", answer: "$4.49", wrong: ["$4.29", "$4.99", "$5.49"] },
+        { level: 3, prompt: "On PSA’s scale, which grade is called “Mint”?", answer: "9", wrong: ["10", "8", "7"] },
+        // 400
+        { level: 4, prompt: "The 2022 Charizard Ultra-Premium Collection came with how many booster packs?", answer: "16", wrong: ["10", "12", "20"] },
+        { level: 4, prompt: "A BGS Black Label means the card scored...", answer: "10 on all four subgrades", wrong: ["A 10 with a printing error", "The lowest possible grade", "A 10 from two graders"] },
+        { level: 4, prompt: "A card’s “PSA pop” tells you...", answer: "How many copies got each grade", wrong: ["Its last sale price", "How popular it is online", "How many packs it was pulled from"] },
+        // 500
+        { level: 5, prompt: "In February 2026, Logan Paul’s PSA 10 Pikachu Illustrator sold at auction for about...", answer: "$16.5 million", wrong: ["$5.3 million", "$9.8 million", "$25 million"] },
+        { level: 5, prompt: "In March 2026, a PSA 10 Japanese Base Set Charizard became the first Charizard over $1 million. It sold for...", answer: "$1.7 million", wrong: ["$1.1 million", "$2.4 million", "$3.2 million"] },
+        { level: 5, prompt: "The 2022 Charizard Ultra-Premium Collection came with which three etched promos?", answer: "Charizard V, VMAX and VSTAR", wrong: ["Charizard ex, V and VMAX", "Charizard GX, V and VMAX", "Charizard V, VSTAR and ex"] },
+      ],
+    },
+
+    {
+      id: "new-games",
+      name: "Paldea & Beyond",
+      blurb: "The newest games: Scarlet & Violet, Legends: Z-A and Gen 10.",
+      questions: [
+        // 100
+        { level: 1, prompt: "Which Legendary Pokémon is the mascot of Pokémon Scarlet?", answer: "Koraidon", card: { name: "Koraidon", mode: "reveal" }, wrong: ["Miraidon", "Terapagos", "Zacian"] },
+        { level: 1, prompt: "Which of these is a starter Pokémon in Scarlet and Violet?", answer: "Quaxly", wrong: ["Popplio", "Sobble", "Froakie"] },
+        { level: 1, prompt: "Pokémon Legends: Z-A takes place in which city?", answer: "Lumiose City", wrong: ["Castelia City", "Saffron City", "Mesagoza"] },
+        // 200
+        { level: 2, prompt: "Fuecoco is which type?", answer: "Fire", card: { name: "Fuecoco", mode: "art-only" }, wrong: ["Water", "Ground", "Dragon"] },
+        { level: 2, prompt: "In Scarlet and Violet, Pokémon grow shining crystal crowns when they...", answer: "Terastallize", wrong: ["Dynamax", "Mega Evolve", "Use a Z-Move"] },
+        { level: 2, prompt: "Which three starters can you choose in Pokémon Legends: Z-A?", answer: "Chikorita, Tepig, Totodile", wrong: ["Bulbasaur, Charmander, Squirtle", "Chespin, Fennekin, Froakie", "Rowlet, Litten, Popplio"] },
+        { level: 2, prompt: "Gen 10, Pokémon Winds and Pokémon Waves, is coming in 2027 to...", answer: "Nintendo Switch 2", wrong: ["Nintendo Switch", "Mobile phones", "Every console"] },
+        // 300
+        { level: 3, prompt: "The Paldea region is inspired by which real place?", answer: "Spain and Portugal", wrong: ["Italy", "Greece", "Mexico"] },
+        { level: 3, prompt: "Meowscarada is Grass and what other type?", answer: "Dark", card: { name: "Meowscarada", mode: "art-only" }, wrong: ["Psychic", "Fairy", "Fighting"] },
+        { level: 3, prompt: "Gimmighoul collects coins so it can evolve into...", answer: "Gholdengo", card: { name: "Gimmighoul", mode: "art" }, wrong: ["Kingambit", "Perrserker", "Tinkaton"] },
+        // 400
+        { level: 4, prompt: "How many Gimmighoul Coins does it take to evolve Gimmighoul?", answer: "999", wrong: ["100", "500", "1,000"] },
+        { level: 4, prompt: "In the main game, ancient Paradox Pokémon like Great Tusk appear only in...", answer: "Pokémon Scarlet", wrong: ["Pokémon Violet", "Both versions", "The Teal Mask"] },
+        { level: 4, prompt: "Which of the Gen 10 starters is the Fire type?", answer: "Pombon", wrong: ["Browt", "Gecqua", "Fuecoco"] },
+        // 500
+        { level: 5, prompt: "Primeape evolves into Annihilape after using which move 20 times?", answer: "Rage Fist", card: { name: "Annihilape", mode: "reveal" }, wrong: ["Outrage", "Thrash", "Close Combat"] },
+        { level: 5, prompt: "Palafin turns into its Hero Form after it...", answer: "Switches out and comes back in", card: { name: "Palafin", mode: "reveal" }, wrong: ["Holds a Hero’s Cape", "Faints once", "Reaches level 50"] },
+        { level: 5, prompt: "What is the name of Pokémon Legends: Z-A’s DLC?", answer: "Mega Dimension", wrong: ["The Teal Mask", "Hyperspace Rumble", "Z-A Unbound"] },
+      ],
+    },
+
+    {
+      id: "modern-tcg",
+      name: "Modern TCG",
+      blurb: "Scarlet & Violet and Mega Evolution era sets, rarities and rules.",
+      questions: [
+        // 100
+        { level: 1, prompt: "A Pokémon ex is Knocked Out. How many Prize cards does the opponent take?", answer: "Two", wrong: ["One", "Three", "Four"] },
+        { level: 1, prompt: "Prismatic Evolutions is built around which Pokémon family?", answer: "Eevee and its evolutions", wrong: ["Pikachu and friends", "Charizard", "Paradox Pokémon"] },
+        { level: 1, prompt: "The 151 set celebrates the Pokémon from which region?", answer: "Kanto", wrong: ["Johto", "Paldea", "Galar"] },
+        // 200
+        { level: 2, prompt: "A Mega Evolution Pokémon ex is Knocked Out. How many Prize cards?", answer: "Three", card: { name: "Mega Absol ex", mode: "art" }, wrong: ["One", "Two", "Four"] },
+        { level: 2, prompt: "How many ACE SPEC cards can a deck include?", answer: "One", wrong: ["Two", "Four", "None"] },
+        { level: 2, prompt: "In Scarlet & Violet sets, what does SIR stand for?", answer: "Special Illustration Rare", wrong: ["Secret Illustration Rare", "Super Illustrated Rare", "Shiny Illustration Rare"] },
+        // 300
+        { level: 3, prompt: "A Tera Pokémon ex on your Bench is protected from...", answer: "All damage from attacks", wrong: ["Special Conditions", "Trainer card effects", "Being switched into the Active Spot"] },
+        { level: 3, prompt: "The Mega Evolution series of the TCG started in which year?", answer: "2025", wrong: ["2023", "2024", "2026"] },
+        { level: 3, prompt: "Gold-bordered secret rares in Scarlet & Violet are called...", answer: "Hyper Rares", wrong: ["Ultra Rares", "Rainbow Rares", "Shiny Rares"] },
+        // 400
+        { level: 4, prompt: "Black Bolt and White Flare (2025) focus on Pokémon from which region?", answer: "Unova", wrong: ["Kalos", "Sinnoh", "Hoenn"] },
+        { level: 4, prompt: "Journey Together (2025) brought back which kind of card?", answer: "Trainer’s Pokémon, like N’s Zoroark", wrong: ["Radiant Pokémon", "Pokémon BREAK", "Prism Star cards"] },
+        { level: 4, prompt: "Which set kicked off the Mega Evolution series?", answer: "Mega Evolution", wrong: ["Phantasmal Flames", "Ascended Heroes", "Perfect Order"] },
+        // 500
+        { level: 5, prompt: "Which of these Scarlet & Violet sets came out first?", answer: "Paldea Evolved", wrong: ["Obsidian Flames", "151", "Paradox Rift"] },
+        { level: 5, prompt: "Which Mega Evolution series set came out in July 2026?", answer: "Pitch Black", wrong: ["Chaos Rising", "Perfect Order", "Delta Reign"] },
+        { level: 5, prompt: "What set code is printed on Phantasmal Flames cards?", answer: "PFL", wrong: ["PHF", "PFM", "MPF"] },
       ],
     },
   ],
@@ -340,6 +466,45 @@ export const BANK = {
       card: { name: "Rhydon", mode: "reveal" },
       wrong: ["Bulbasaur", "Mew", "Clefairy"],
     },
+    {
+      category: "Pixel Vision",
+      prompt: "The fewest pixels yet. Who’s that Pokémon?",
+      answer: "Dragapult",
+      art: { mode: "pixel", level: 6 },
+      wrong: ["Noivern", "Hydreigon", "Salamence"],
+    },
+    {
+      category: "Zoom In",
+      prompt: "The closest close-up yet. Who’s that Pokémon?",
+      answer: "Gardevoir",
+      art: { mode: "zoom", level: 6 },
+      wrong: ["Gallade", "Hatterene", "Kirlia"],
+    },
+    {
+      category: "Graded & Sealed",
+      prompt: "Logan Paul bought his PSA 10 Pikachu Illustrator for about $5.3 million. What did it sell for at auction in 2026?",
+      answer: "About $16.5 million",
+      wrong: ["About $8.1 million", "About $11.2 million", "About $24.6 million"],
+    },
+    {
+      category: "Graded & Sealed",
+      prompt: "Which of these sealed products comes with the most booster packs?",
+      answer: "Charizard Ultra-Premium Collection (2022)",
+      wrong: ["Pokémon Center Elite Trainer Box", "Elite Trainer Box", "Booster bundle"],
+    },
+    {
+      category: "Paldea & Beyond",
+      prompt: "Which Paradox Pokémon is the future form of Volcarona?",
+      answer: "Iron Moth",
+      card: { name: "Iron Moth", mode: "reveal" },
+      wrong: ["Slither Wing", "Iron Jugulis", "Iron Bundle"],
+    },
+    {
+      category: "Modern TCG",
+      prompt: "Which of these Mega Evolution series sets came out first?",
+      answer: "Phantasmal Flames",
+      wrong: ["Ascended Heroes", "Perfect Order", "Chaos Rising"],
+    },
   ],
 
   // Tiebreakers: only used if first place is tied after the final. Closest guess wins.
@@ -350,5 +515,7 @@ export const BANK = {
     { prompt: "How many pounds does Snorlax weigh?", answer: 1014 },
     { prompt: "What is Mewtwo’s base Special Attack stat?", answer: 154 },
     { prompt: "In what year did the Pokémon TCG first launch in Japan?", answer: 1996 },
+    { prompt: "How many Pokémon are in the National Pokédex, up to Scarlet and Violet’s DLC?", answer: 1025 },
+    { prompt: "How many cards are in the main Prismatic Evolutions set?", answer: 131 },
   ],
 };
