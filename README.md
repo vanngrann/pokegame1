@@ -11,7 +11,7 @@ A live Pokémon party-trivia game: a Jeopardy-style board on a shared screen, Ka
    - **Players, time and colors:** **Everyone for themselves** or **Teams** (2 to 4 teams), the time per question, and the **colors** switch: off is **Poké Ball** (red, yellow, black and white, with Poké Ball board cards), on is **Mega Neon** (midnight, glowing magenta cards, Zygarde green). The colors apply to every screen, phones included, and are set before the game starts.
    - **Wildcards:** how many cards also carry a wildcard, and which wildcard types can appear.
 
-   Settings save as you click, so **Done** just closes the window. Then the host presses **Start game**.
+   Changes stay in the window until you press **Done**, which saves them all at once (phones update then). **Cancel**, Escape or clicking outside the window drops them; while it's open, flipping the colors switch previews on the host screen only. Then the host presses **Start game**.
 4. **Players take turns picking** a face-down card from the board. Columns are categories and rows are difficulty, and **each card shows its value**: the higher the value, the harder the question.
 
    | Value | Difficulty |

@@ -1453,6 +1453,7 @@ body.host .why-line strong { color: var(--yellow); }
 @media (prefers-reduced-motion: reduce) { .switch, .switch-knob { transition: none; } }
 .palette-field { grid-column: 1 / -1; }
 
+.modal-buttons { display: flex; gap: 8px; }
 .modal-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
 @media (max-width: 560px) {
   .settings-modal .settings-grid { grid-template-columns: 1fr; }

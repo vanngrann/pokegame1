@@ -341,8 +341,29 @@ function currentPicker() {
   return (room.turnOrder || []).find((id) => players.has(id)) || playerList()[0]?.id || null;
 }
 
-async function updateSetting(key, value) {
-  await updateDoc(roomRef, { [`settings.${key}`]: value });
+// Customize game edits a draft; nothing is saved (or sent to phones) until Done.
+let draft = null;
+
+function updateSetting(key, value) {
+  if (!draft) return;
+  draft = { ...draft, [key]: value };
+  if (key === "palette") applyPalette(value); // preview the colours on the host screen
+  renderSettingsModal();
+}
+
+/** Saves the draft's changes to the room in one write, then closes the window. */
+async function saveSettings() {
+  if (!draft) return closeSettings();
+  const saved = { ...DEFAULT_SETTINGS, ...room.settings };
+  const changes = {};
+  for (const [k, v] of Object.entries(draft)) {
+    if (JSON.stringify(v) !== JSON.stringify(saved[k])) changes[`settings.${k}`] = v;
+  }
+  closeSettings();
+  if (Object.keys(changes).length) {
+    try { await updateDoc(roomRef, changes); }
+    catch { toast("Couldn’t save the settings. Check the connection and try again."); }
+  }
 }
 
 async function startGame() {
@@ -713,7 +734,7 @@ async function closeTiebreak() {
 function render() {
   if (!room) return;
   if (frozen) return;
-  applyPalette(room.settings?.palette);
+  applyPalette(draft?.palette ?? room.settings?.palette);
   const r = plain(room);
   const ps = displayScores(playerList().map((p) => ({
     id: p.id, name: p.name || "Trainer", score: p.score || 0, team: p.team || null, photo: p.photo || "", doubleNext: !!p.doubleNext,
@@ -822,6 +843,7 @@ let settingsKey = "";
 function openSettings(tab) {
   closeSettings();
   if (tab) settingsTab = tab;
+  draft = { ...DEFAULT_SETTINGS, ...room.settings };
   settingsModal = h("div", {
     class: "modal-backdrop",
     onclick: (e) => { if (e.target === settingsModal) closeSettings(); },
@@ -830,10 +852,15 @@ function openSettings(tab) {
   renderSettingsModal();
 }
 
+/** Closes Customize game. Unsaved changes are dropped (Done saves them first). */
 function closeSettings() {
   settingsModal?.remove();
   settingsModal = null;
   settingsKey = "";
+  if (draft) {
+    draft = null;
+    if (room) applyPalette(room.settings?.palette); // undo a colour preview
+  }
 }
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSettings(); });
 
@@ -857,7 +884,7 @@ function settingsSummary(s) {
 function renderSettingsModal() {
   if (!settingsModal) return;
   if (!room || room.status !== "lobby") return closeSettings();
-  const s = { ...DEFAULT_SETTINGS, ...room.settings };
+  const s = draft || { ...DEFAULT_SETTINGS, ...room.settings };
   const key = JSON.stringify({ s, settingsTab });
   if (key === settingsKey) return;
   settingsKey = key;
@@ -952,7 +979,9 @@ function renderSettingsModal() {
   settingsModal.replaceChildren(h("div", { class: "modal panel settings settings-modal", role: "dialog", "aria-modal": "true", "aria-label": "Customize game" },
     h("div", { class: "modal-head" },
       h("h2", null, "Customize game"),
-      h("button", { class: "btn btn-primary btn-inline btn-sm", type: "button", onclick: closeSettings }, "Done")),
+      h("div", { class: "modal-buttons" },
+        h("button", { class: "btn btn-ghost btn-inline btn-sm", type: "button", onclick: closeSettings }, "Cancel"),
+        h("button", { class: "btn btn-primary btn-inline btn-sm", type: "button", onclick: saveSettings }, "Done"))),
     h("div", { class: "tabs", role: "tablist" },
       tab("categories", `Categories (${ids.length})`),
       tab("rules", "Players, time and colors"),
